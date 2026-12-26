@@ -152,7 +152,7 @@ pub fn startWatchdog(known: u32) {
 // Bars that hang are worse than bars that crashed: nothing ends, so nobody would bring the taskbar back. The second copy asks them now and then
 // whether they are there, and ends them when they say nothing for long. After that all goes on as after a crash.
 const kLook: u32 = 5000;
-pub const kPatience: u64 = 30000;
+pub const kSilent: u64 = 30000;
 const kHung: u32 = 0xCFFFFFFF; // what Windows gives a program that it ends for this reason
 #[derive(Default)] pub struct Silence { ms: u64, heard: bool }
 impl Silence {
@@ -180,7 +180,7 @@ pub fn waitForEnd(p: HANDLE, look: u32, patience: u64) {
         let (pid, mut silence, mut last) = (GetProcessId(p), Silence::default(), GetTickCount64());
         while WaitForSingleObject(p, look) == WAIT_TIMEOUT {
             let main = mainWindowOf(pid);
-            let answered = main.is_some_and(|h| answers(h, look));
+            let answered = main.is_some_and(|h| listens(h, look));
             let now = GetTickCount64();
             if silence.tooLong(answered, now.wrapping_sub(last), patience) {
                 logf!("RustyBar does not answer any more, ending it");
@@ -199,7 +199,7 @@ pub fn runWatchdog(pid: u32) -> i32 {
         loop {
             let mut code = 0u32;
             if let Some(p) = bars.take() {
-                waitForEnd(p, kLook, kPatience);
+                waitForEnd(p, kLook, kSilent);
                 let _ = GetExitCodeProcess(p, &mut code);
                 let _ = CloseHandle(p);
             }

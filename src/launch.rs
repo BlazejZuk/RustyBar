@@ -748,7 +748,7 @@ fn bringForward(h: HWND) {
         claimInput();
         if SetForegroundWindow(top).as_bool() && isInFront(h) { return; }
         let (other, me) = (if !fg.0.is_null() { GetWindowThreadProcessId(fg, None) } else { 0 }, GetCurrentThreadId());
-        if g_tries.v() >= 2 && other != 0 && other != me && answers(fg, 60) && AttachThreadInput(me, other, true).as_bool() { // from one that hangs we would catch it
+        if g_tries.v() >= 2 && other != 0 && other != me && listens(fg, 60) && AttachThreadInput(me, other, true).as_bool() { // from one that hangs we would catch it
             let _ = SetForegroundWindow(top); // sharing the front program's input lifts the rule
             let _ = AttachThreadInput(me, other, false);
             if isInFront(h) { return; }

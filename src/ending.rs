@@ -9,7 +9,7 @@ use windows::Win32::UI::Shell::{SEE_MASK_NOASYNC, SHELLEXECUTEINFOW};
 
 /// Whether the program of that window listens now, asked for at most ms. Windows calls one hung only after five seconds, and until then every
 /// call that waits for it would hold us up as well.
-pub fn answers(h: HWND, ms: u32) -> bool {
+pub fn listens(h: HWND, ms: u32) -> bool {
     unsafe {
         if IsHungAppWindow(h).as_bool() { return false; }
         SetLastError(ERROR_SUCCESS); // a timeout does not always leave one
@@ -19,7 +19,7 @@ pub fn answers(h: HWND, ms: u32) -> bool {
 /// Those that do not answer. A menu waits for this, so only the first few are asked, and Windows knows about the others.
 pub fn silentOnes(windows: &[HWND]) -> Vec<HWND> {
     let until = unsafe { GetTickCount64() } + 150;
-    windows.iter().copied().filter(|&h| if unsafe { GetTickCount64() } < until { !answers(h, 100) } else { unsafe { IsHungAppWindow(h) }.as_bool() }).collect()
+    windows.iter().copied().filter(|&h| if unsafe { GetTickCount64() } < until { !listens(h, 100) } else { unsafe { IsHungAppWindow(h) }.as_bool() }).collect()
 }
 
 fn pidOf(h: HWND) -> u32 { let mut pid = 0u32; unsafe { GetWindowThreadProcessId(h, Some(&mut pid)); } pid }

@@ -92,11 +92,11 @@ fn aWindowThatHangsIsNotWaitedFor() {
     let (tell, told) = std::sync::mpsc::channel();
     let other = std::thread::spawn(move || hiddenWindow(|h| tell.send(h).unwrap(), 1000, 2000));
     let h = HWND(told.recv().unwrap() as *mut _);
-    assert!(answers(h, 900));
+    assert!(listens(h, 900));
     assert!(silentOnes(&[h]).is_empty());
     pause(1300); // now it sleeps, and Windows does not call it hung yet
     let start = Instant::now();
-    assert!(!answers(h, 60));
+    assert!(!listens(h, 60));
     assert_eq!(silentOnes(&[h]), [h]);
     assert!(start.elapsed().as_millis() < 900, "{:?}", start.elapsed());
     assert_eq!(programToEnd(h), None, "never ourselves");
@@ -131,12 +131,12 @@ fn barsThatHangAreEndedAndOthersLeftAlone() {
 #[test]
 fn howLongTheBarsMaySayNothing() {
     let mut s = Silence::default();
-    for _ in 0..23 { assert!(!s.tooLong(false, 5000, kPatience), "they are still starting"); }
-    assert!(s.tooLong(false, 5000, kPatience));
+    for _ in 0..23 { assert!(!s.tooLong(false, 5000, kSilent), "they are still starting"); }
+    assert!(s.tooLong(false, 5000, kSilent));
     let mut s = Silence::default();
-    assert!(!s.tooLong(true, 5000, kPatience));
-    for _ in 0..5 { assert!(!s.tooLong(false, 5000, kPatience)); }
-    assert!(s.tooLong(false, 5000, kPatience));
-    assert!(!s.tooLong(true, 5000, kPatience));
-    assert!(!s.tooLong(false, 8 * 60 * 60 * 1000, kPatience), "a night asleep counts as one look");
+    assert!(!s.tooLong(true, 5000, kSilent));
+    for _ in 0..5 { assert!(!s.tooLong(false, 5000, kSilent)); }
+    assert!(s.tooLong(false, 5000, kSilent));
+    assert!(!s.tooLong(true, 5000, kSilent));
+    assert!(!s.tooLong(false, 8 * 60 * 60 * 1000, kSilent), "a night asleep counts as one look");
 }

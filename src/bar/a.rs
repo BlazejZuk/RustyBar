@@ -681,7 +681,7 @@ fn monitorName(mon: HMONITOR) -> WString {
 /// Moving a window waits for its program. One that hangs stays where it is, or the bars would hang with it.
 fn moveAsked(h: HWND, to: HMONITOR) {
     launchForget(h);
-    if answers(h, 500) { moveToMonitor(h, to); } else { logf!("{} does not answer, so it is not moved", baseName(&appOf(h).target)); }
+    if listens(h, 500) { moveToMonitor(h, to); } else { logf!("{} does not answer, so it is not moved", baseName(&appOf(h).target)); }
 }
 pub(super) fn moveWindows(it: &Item, to: HMONITOR) {
     for &h in &it.all { moveAsked(h, to); }
