@@ -51,14 +51,17 @@ fn comesBackMaximized(h: HWND) -> bool {
     let mut wp = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
     unsafe { GetWindowPlacement(h, &mut wp) }.is_ok() && wp.flags.0 & WPF_RESTORETOMAXIMIZED.0 != 0
 }
-// stayed: the monitors that were there all the time
-fn putBack(places: &BTreeMap<usize, Place>, stayed: &[RECT]) {
+// stayed: the monitors that were there all the time. Returns those whose program does not answer now, for another try.
+fn putBack(places: &BTreeMap<usize, Place>, stayed: &[RECT]) -> BTreeMap<usize, Place> {
     let (mut back, mut failed, mut again) = (0, 0, 0);
+    let (mut silent, mut waited) = (BTreeMap::new(), 0);
     for (&key, p) in places {
         let h = HWND(key as *mut _);
         let mut pid = 0u32;
         unsafe {
-            if GetWindowThreadProcessId(h, Some(&mut pid)) == 0 || pid != p.pid || !isAppWindow(h, true) || IsHungAppWindow(h).as_bool() { continue; }
+            if GetWindowThreadProcessId(h, Some(&mut pid)) == 0 || pid != p.pid { continue; }
+            if IsHungAppWindow(h).as_bool() { silent.insert(key, *p); continue; }
+            if !isAppWindow(h, true) { continue; }
             let Some(is) = monitorInfo(monitorOf(h)) else { continue };
             let is = is.monitorInfo.rcMonitor;
             let here = sameRect(&is, &p.monitor);
@@ -71,6 +74,8 @@ fn putBack(places: &BTreeMap<usize, Place>, stayed: &[RECT]) {
             if g_designs.get().of(&stableId(&WString::upTo0(&was.szDevice))).comeback == 0 || GetWindowRect(h, &mut r).is_err() { continue; }
             // A game that fills the screen chose its monitor itself.
             if sameRect(&r, &is) && GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_CAPTION.0 != WS_CAPTION.0 { continue; }
+            let asked = GetTickCount64();
+            if waited > 300 || !listens(h, 100) { waited += GetTickCount64() - asked; silent.insert(key, *p); continue; } // the bars wait meanwhile
             let ok;
             if IsIconic(h).as_bool() { // stays minimized, but comes back in its old place
                 let mut wp = p.wp;
@@ -92,7 +97,8 @@ fn putBack(places: &BTreeMap<usize, Place>, stayed: &[RECT]) {
             if ok { back += 1; again += shrunk as i32; } else { failed += 1; }
         }
     }
-    logf!("monitors are as before: {} windows put back, {} of them maximized again, {} could not be moved", back, again, failed);
+    if back + failed > 0 || silent.is_empty() { logf!("monitors are as before: {} windows put back, {} of them maximized again, {} could not be moved, {} do not answer", back, again, failed, silent.len() as i32); }
+    silent
 }
 
 pub fn placesTick() {
@@ -100,6 +106,8 @@ pub fn placesTick() {
     static changed: G<u64> = G::new(0);
     static noted: G<u64> = G::new(0);
     static stayed: G<Vec<RECT>> = G::new(Vec::new());
+    static late: G<BTreeMap<usize, Place>> = G::new(BTreeMap::new()); // to be put back when their programs answer
+    static lateUntil: G<u64> = G::new(0);
     let tick = || unsafe { GetTickCount64() };
     let now = monitorsNow();
     if !same(&now, &last.get()) {
@@ -107,19 +115,30 @@ pub fn placesTick() {
         if !last.get().is_empty() { changed.set(tick()); logf!("monitors: {} now, {} before", now.len() as i32, last.get().len() as i32); }
         stayed.get().retain(|m| now.iter().any(|n| sameRect(m, n)));
         last.set(now.clone());
+        late.get().clear();
     }
     // Windows and the programs themselves come first, so that only what they leave out is moved.
     if now.is_empty() || (changed.v() != 0 && tick().wrapping_sub(changed.v()) < 4000) { return; }
     let find = || g_arrangements.get().iter().position(|x| same(&x.monitors, &now));
     if let Some(a) = find() {
-        if changed.v() != 0 { let places = g_arrangements.get()[a].places.clone(); putBack(&places, &stayed.copy()); } // a copy: windows move meanwhile
+        if changed.v() != 0 { // a copy: windows move meanwhile
+            let places = g_arrangements.get()[a].places.clone();
+            let silent = putBack(&places, &stayed.copy());
+            late.set(silent);
+            lateUntil.set(tick() + 60000);
+        } else if tick() > lateUntil.v() { late.get().clear(); }
+        else {
+            let places = late.copy();
+            if !places.is_empty() { let silent = putBack(&places, &stayed.copy()); late.set(silent); }
+        }
     } else {
         if g_arrangements.get().len() > 7 { g_arrangements.get().remove(0); }
         g_arrangements.get().push(Arrangement { monitors: now.clone(), places: BTreeMap::new() });
     }
     if changed.v() != 0 || tick().wrapping_sub(noted.v()) > 1900 {
         noted.set(tick());
-        let places = remember();
+        let mut places = remember();
+        places.extend(late.copy()); // where they belong, not where they wait
         if let Some(a) = find() { g_arrangements.get()[a].places = places; }
     }
     changed.set(0);

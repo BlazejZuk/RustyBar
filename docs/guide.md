@@ -20,7 +20,7 @@ half a minute, it ends them, and they start again in the same way.
 - Drag along the same bar: reorder. Apps that are not pinned can stand between the pinned ones or before them; the bar
   remembers the place for the next time the app is open. Right-click a window: pin or unpin.
 - An app that hangs does not close when you ask it to. Right-click its button then: the menu has "End task", which ends the program at once, and what
-  you did not save in it is lost. Hold Shift with the right-click to get it for any app. A program with administrator rights
+  you did not save in it is lost. Hold Shift with the right-click to get it for any app; an app from the Microsoft Store usually needs that also when it hangs. A program with administrator rights
   can be closed or ended only after Windows has asked you for permission.
 - Tray icons are on both bars. The ones you keep visible in Windows sit on the bar, the rest are under
   the ^ arrow. Right-click an empty spot > Choose which tray icons stay visible to change that.

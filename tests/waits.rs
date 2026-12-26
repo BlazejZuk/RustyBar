@@ -1,5 +1,5 @@
 //! What waits for other programs must not hold up the bars: jump lists, windows that do not answer, and bars that hang themselves.
-//! Programs that hang are this one, started again as `child`, with a hidden window.
+//! Programs that hang are this one, started again as `child`, with a hidden window; only one test needs a small window that shows.
 #![allow(non_snake_case)]
 use rb::common::*;
 use std::os::windows::io::AsRawHandle;
@@ -16,7 +16,7 @@ fn ownFolder() {
 }
 fn pause(ms: u64) { std::thread::sleep(Duration::from_millis(ms)); }
 
-/// A window with the class of our main one, never shown. It answers for that long, then its thread sleeps for `hang` ms.
+/// A window with the class of our main one, shown only for `RUSTYBAR_SHOWN`. It answers for that long, then its thread sleeps for `hang` ms.
 fn hiddenWindow(tell: impl FnOnce(usize), answer: u64, hang: u64) {
     unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         if m == WM_SYSCOMMAND && wp.0 & 0xFFF0 == SC_CLOSE as usize { std::process::exit(5); }
@@ -25,7 +25,10 @@ fn hiddenWindow(tell: impl FnOnce(usize), answer: u64, hang: u64) {
     unsafe {
         let inst = HINSTANCE(GetModuleHandleW(None).unwrap().0);
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), hInstance: inst, lpszClassName: wz!("RustyBar.Main"), ..Default::default() });
-        let h = CreateWindowExW(WS_EX_TOOLWINDOW, wz!("RustyBar.Main"), wz!("Test"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst), None).unwrap();
+        let shown = std::env::var("RUSTYBAR_SHOWN").is_ok();
+        let (ex, style, size) = if shown { (WINDOW_EX_STYLE(0), WS_OVERLAPPEDWINDOW, 200) } else { (WS_EX_TOOLWINDOW, WS_POPUP, 0) };
+        let h = CreateWindowExW(ex, wz!("RustyBar.Main"), wz!("Test"), style, 0, 0, size, size, None, None, Some(inst), None).unwrap();
+        if shown { let _ = ShowWindow(h, SW_SHOWNOACTIVATE); }
         tell(h.0 as usize);
         let answersUntil = Instant::now() + Duration::from_millis(answer);
         let mut m = MSG::default();
@@ -115,6 +118,71 @@ fn aProgramThatHangsCanBeEndedAndOthersAreAskedToClose() {
     endPrograms(&[h]);
     assert!(start.elapsed().as_millis() < 1000, "that is done by another thread");
     assert_eq!(hangs.wait().unwrap().code(), Some(1));
+}
+
+/// Windows covers a window that hangs with a stand-in that belongs to dwm.exe, and that is what the bars then see
+#[test]
+fn theStandInOfWindowsLeadsToTheProgramThatHangs() {
+    ownFolder();
+    let mut hangs = Command::new(std::env::current_exe().unwrap()).args(["child", "--exact", "--ignored"]).env("RUSTYBAR_CHILD", "500 60000").env("RUSTYBAR_SHOWN", "1").spawn().unwrap();
+    let h = windowOf(&hangs);
+    let until = Instant::now() + Duration::from_secs(20);
+    let mut found = None;
+    while found.is_none() && Instant::now() < until {
+        pause(200);
+        let _ = unsafe { PostMessageW(Some(h), WM_MOUSEMOVE, WPARAM(0), LPARAM(0)) }; // it comes when somebody uses the window
+        let mut g = None;
+        while let Ok(next) = unsafe { FindWindowExW(None, g, wz!("Ghost"), PCWSTR::null()) } {
+            if programToEnd(next) == Some(hangs.id()) { found = Some(next); break; }
+            g = Some(next);
+        }
+    }
+    let Some(ghost) = found else { // Wine has none
+        println!("no stand-in came, so this was not tried");
+        hangs.kill().unwrap();
+        hangs.wait().unwrap();
+        return;
+    };
+    println!("the stand-in came");
+    assert_eq!(silentOnes(&[ghost]), [ghost]);
+    endPrograms(&[ghost]);
+    assert_eq!(hangs.wait().unwrap().code(), Some(1));
+}
+
+#[test]
+fn aWindowThatHangsIsNotMovedNow() {
+    ownFolder();
+    let mut hangs = start(0, 30000);
+    let h = windowOf(&hangs);
+    pause(200);
+    unsafe extern "system" fn each(m: HMONITOR, _: HDC, _: *mut RECT, p: LPARAM) -> windows::core::BOOL { (*(p.0 as *mut Vec<HMONITOR>)).push(m); true.into() }
+    let mut all: Vec<HMONITOR> = vec![];
+    unsafe { let _ = EnumDisplayMonitors(None, None, Some(each), LPARAM(&mut all as *mut _ as isize)); }
+    match all.into_iter().find(|&m| m != monitorOf(h)) {
+        Some(other) => {
+            let start = Instant::now();
+            assert!(!moveToMonitor(h, other));
+            assert!(start.elapsed().as_millis() < 1000, "{:?}", start.elapsed());
+        }
+        None => println!("one monitor only, so this was not tried"),
+    }
+    hangs.kill().unwrap();
+    hangs.wait().unwrap();
+}
+
+#[test]
+fn howOftenASilentProgramIsAsked() {
+    let mut p = Patience::default();
+    assert!(!p.waits() && p.mayAsk(0) && !p.over(u64::MAX));
+    let (mut now, mut asked) = (5000, 0);
+    while !p.over(now) {
+        if p.mayAsk(now) { p.heard(false, now); asked += 1; }
+        now += 50;
+    }
+    assert!((64900..65200).contains(&now), "a minute, not {now}");
+    assert!((70..85).contains(&asked), "{asked}");
+    p.heard(true, now);
+    assert!(!p.waits() && p.mayAsk(now), "it answered, so all is as before");
 }
 
 #[test]

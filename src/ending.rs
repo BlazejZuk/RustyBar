@@ -3,6 +3,7 @@ use crate::common::*;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use windows::core::w as wz;
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::{GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, TerminateProcess, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE};
 use windows::Win32::UI::Shell::{SEE_MASK_NOASYNC, SHELLEXECUTEINFOW};
@@ -22,6 +23,17 @@ pub fn silentOnes(windows: &[HWND]) -> Vec<HWND> {
     windows.iter().copied().filter(|&h| if unsafe { GetTickCount64() } < until { !listens(h, 100) } else { unsafe { IsHungAppWindow(h) }.as_bool() }).collect()
 }
 
+/// When a window has not answered for some seconds, Windows puts a stand-in of its own over it, which belongs to dwm.exe. This is the window behind it.
+fn behindGhost(h: HWND) -> HWND {
+    type Call = unsafe extern "system" fn(HWND) -> HWND;
+    static call: std::sync::OnceLock<Option<Call>> = std::sync::OnceLock::new(); // no header of Windows names it
+    if className(h) != "Ghost" { return h; }
+    let found = call.get_or_init(|| unsafe {
+        GetProcAddress(GetModuleHandleW(wz!("user32.dll")).ok()?, windows::core::s!("HungWindowFromGhostWindow")).map(|f| std::mem::transmute::<_, Call>(f))
+    });
+    let real = found.map_or(HWND::default(), |f| unsafe { f(h) });
+    if real.0.is_null() { h } else { real }
+}
 fn pidOf(h: HWND) -> u32 { let mut pid = 0u32; unsafe { GetWindowThreadProcessId(h, Some(&mut pid)); } pid }
 /// The file name of a program, in small letters
 fn programName(pid: u32) -> WString {
@@ -33,9 +45,10 @@ fn programName(pid: u32) -> WString {
         if ok { lower(baseName(WString(b[..n as usize].to_vec()))) } else { WString::new() }
     }
 }
-/// The program that "End task" would end, if it may: not Explorer, which is the desktop as well, not ourselves, and for a store app itself and not
-/// the frame that Windows puts around all of them.
+/// The program that "End task" would end, if it may: not Explorer, which is the desktop as well, not what draws the screen or shows the errors of
+/// Windows, not ourselves, and for a store app itself and not the frame that Windows puts around all of them.
 pub fn programToEnd(h: HWND) -> Option<u32> {
+    let h = behindGhost(h);
     let (mut pid, mut name) = (pidOf(h), programName(pidOf(h)));
     if name == "applicationframehost.exe" {
         let (frame, mut inside) = (pid, None);
@@ -47,7 +60,7 @@ pub fn programToEnd(h: HWND) -> Option<u32> {
         if pid == frame { return None; }
         name = programName(pid);
     }
-    (pid != 0 && pid != unsafe { GetCurrentProcessId() } && !name.empty() && name != "explorer.exe").then_some(pid)
+    (pid != 0 && pid != unsafe { GetCurrentProcessId() } && !name.empty() && !["explorer.exe", "dwm.exe", "csrss.exe"].iter().any(|n| name == *n)).then_some(pid)
 }
 
 /// Asks these windows to close, as a click on their X does. A program with administrator rights hears nothing from us; there Windows asks for
@@ -55,7 +68,10 @@ pub fn programToEnd(h: HWND) -> Option<u32> {
 pub fn askToClose(windows: &[HWND]) {
     let mut deaf: BTreeSet<u32> = BTreeSet::new();
     for &h in windows {
-        let Err(e) = (unsafe { PostMessageW(Some(h), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0)) }) else { continue };
+        let ask = |h: HWND| unsafe { PostMessageW(Some(h), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0)) };
+        let Err(e) = ask(h) else { continue };
+        let real = behindGhost(h);
+        if real != h { let _ = ask(real); continue; } // never the program of the stand-in
         if e.code() == ERROR_ACCESS_DENIED.to_hresult() { deaf.insert(pidOf(h)); } // any other error: the window is gone already
     }
     // taskkill closes all windows of a program, so one that has others keeps them all
@@ -70,7 +86,7 @@ pub fn endPrograms(windows: &[HWND]) {
 }
 fn inTurn(pids: Vec<u32>, end: bool) {
     static busy: AtomicBool = AtomicBool::new(false); // Windows' question about rights can stay open for long, and one is enough
-    if busy.swap(true, SeqCst) { return; }
+    if busy.swap(true, SeqCst) { logf!("the last program to end or close still waits for an answer, so nothing is done"); return; }
     // As long as somebody holds a program, Windows gives its number to no other one
     let held: Vec<(u32, Sent<HANDLE>)> = pids.iter().filter_map(|&pid| Some((pid, Sent(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?)))).collect();
     std::thread::spawn(move || {

@@ -49,8 +49,23 @@ static g_launches: G<Vec<Launch>> = G::new(Vec::new());
 struct Started { id: u32, error: u32, ok: bool, proc: HANDLE } // what became of it
 static g_became: Parcels<Started> = Parcels::new();
 
+/// For a program that does not answer: when to ask it again. It gets a minute; asked too often, the bars would stutter.
+#[derive(Clone, Copy, Default)]
+pub struct Patience { next: u64, gap: u64, end: u64 }
+impl Patience {
+    pub fn waits(&self) -> bool { self.gap != 0 }
+    pub fn over(&self, now: u64) -> bool { self.waits() && now > self.end }
+    pub fn mayAsk(&self, now: u64) -> bool { now >= self.next }
+    pub fn heard(&mut self, answers: bool, now: u64) {
+        if answers { *self = Patience::default(); return; }
+        if !self.waits() { self.end = now + 60000; }
+        self.gap = (self.gap * 2).clamp(100, 800);
+        self.next = now + self.gap;
+    }
+}
+
 #[derive(Clone, Copy)]
-struct Hold { mon: HMONITOR, until: u64, how: i32, again: i32, at: u64, most: i32 } // how: as in place(); its size is checked again a few times. most: how often it may be maximized again, 0 if it was not
+struct Hold { mon: HMONITOR, until: u64, how: i32, again: i32, at: u64, most: i32, patience: Patience } // how: as in place(); its size is checked again a few times. most: how often it may be maximized again, 0 if it was not
 static g_pressed: G<u64> = G::new(0); // when a mouse button or the Windows key was last seen down
 static g_holds: G<BTreeMap<usize, Hold>> = G::new(BTreeMap::new()); // windows to keep in place while they finish starting
 
@@ -346,6 +361,18 @@ fn sized(h: HWND, mon: HMONITOR, how: i32) {
     }
 }
 
+fn holdsFor() -> u64 { if g_rules.v().insist != 0 { 10000 } else { 2500 } }
+/// Whether this window has to wait because its program does not answer. needed: something is to be done with it now.
+fn heldUp(k: usize, h: HWND, o: Hold, needed: bool, now: u64) -> bool {
+    if !needed && !o.patience.waits() { return false; }
+    if !o.patience.mayAsk(now) { return true; }
+    let answers = listens(h, 50);
+    if let Some(o) = g_holds.get().get_mut(&k) {
+        if answers && o.patience.waits() { o.until = now + holdsFor(); } // only now it can jump back
+        o.patience.heard(answers, now);
+    }
+    !answers
+}
 // mon: null, it stays where it is. how: one of appPlaces(), 0 for what counts for all apps, -1 to leave its size alone.
 fn place(h: HWND, mut mon: HMONITOR, why: &str, mut how: i32) {
     if mon.0.is_null() && how == 0 { return; }
@@ -356,17 +383,20 @@ fn place(h: HWND, mut mon: HMONITOR, why: &str, mut how: i32) {
     let mut mi = MONITORINFO::default();
     let mut r = RECT::default();
     let most = unsafe { IsZoomed(h) }.as_bool();
+    let mut patience = Patience::default();
     unsafe {
         let _ = GetWindowRect(h, &mut r);
         infoOf(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut mi);
         if sameRect(&r, &mi.rcMonitor) && (GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_CAPTION.0) != WS_CAPTION.0 { return; }
-        if !mon.0.is_null() { moveToMonitor(h, mon); }
-        else { mon = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST); }
+        // Many programs show their window and go on loading. Those get their place in launchTick, as soon as they answer.
+        if (how != 0 || (!mon.0.is_null() && monitorOf(h) != mon)) && !listens(h, 100) { patience.heard(false, ticks()); logf!("it does not answer yet"); }
+        if mon.0.is_null() { mon = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST); }
+        else if !patience.waits() { moveToMonitor(h, mon); }
     }
-    sized(h, mon, how);
+    if !patience.waits() { sized(h, mon, how); }
     let now = ticks();
     let insist = g_rules.v().insist;
-    if insist != 2 { g_holds.get().insert(key(h), Hold { mon, until: now + if insist != 0 { 10000 } else { 2500 }, how, again: if how != 0 { 4 } else { 0 }, at: now + 150, most: if most { 3 } else { 0 } }); }
+    if insist != 2 || patience.waits() { g_holds.get().insert(key(h), Hold { mon, patience, until: now + holdsFor(), how, again: if how != 0 { 4 } else { 0 }, at: now + 150, most: if most { 3 } else { 0 } }); }
 }
 
 // The monitor that a rule means, for a window of this app. Null: none, or it is not there now.
@@ -663,15 +693,20 @@ pub fn launchTick() {
     while let Some((k, o)) = it {
         let h = windowOf(k);
         unsafe {
-            if now > o.until || !IsWindow(Some(h)).as_bool() { g_holds.get().remove(&k); }
-            else {
-                if !mouse && IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() &&
-                    MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) != o.mon {
-                    moveToMonitor(h, o.mon);
-                }
+            let away = !mouse && IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() && MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) != o.mon;
+            let ends = if o.patience.waits() { o.patience.over(now) } else { now > o.until };
+            if ends || !IsWindow(Some(h)).as_bool() { g_holds.get().remove(&k); }
+            else if heldUp(k, h, o, away || (!mouse && o.again > 0 && now >= o.at), now) {}
+            else if g_rules.v().insist == 2 { // moved once and then left alone
+                g_holds.get().remove(&k);
+                if away { moveToMonitor(h, o.mon); }
+                sized(h, o.mon, o.how);
+            } else {
+                let o = if o.patience.waits() { Hold { until: now + holdsFor(), ..o } } else { o };
+                if away { moveToMonitor(h, o.mon); }
                 // Moving a maximized window takes it out of that state for a moment. An app that is still starting can
                 // answer that late and end up small, and would then open small from now on. A little later than that: the click that started the app can be noticed after its window.
-                let since = o.until.saturating_sub(if g_rules.v().insist != 0 { 10000 } else { 2500 });
+                let since = o.until.saturating_sub(holdsFor());
                 if IsZoomed(h).as_bool() { if let Some(o) = g_holds.get().get_mut(&k) { if o.how == 0 && o.most == 0 { o.most = 3; } } }
                 else if o.how == 0 && o.most > 0 && g_pressed.v() < since + 500 && IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() && !IsHungAppWindow(h).as_bool() && !fills(h) {
                     let _ = ShowWindowAsync(h, SW_MAXIMIZE);
