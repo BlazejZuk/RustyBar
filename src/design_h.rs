@@ -80,7 +80,7 @@ pub struct Design {
     pub groupClick: i32, pub lock: i32, // groupClick: several windows, 0 shows all, 1 the next one, 2 the one used last; lock: buttons cannot be dragged
     pub key1: i32, pub key2: i32, pub key3: i32, // what Ctrl + Alt + Shift + 1, 2 and 3 do, see kEmpty; for the whole PC
     pub volumeStep: i32, pub desktopOne: i32, // desktopOne: "show desktop" clears only the monitor of its bar; with one monitor Windows does it
-    pub previewSize: i32, pub emptyMiddle: i32, pub startOn: i32, // startOn: the Windows key, 0 at the window in use, 1 at the mouse, 2 main monitor; counts for the whole PC
+    pub previewSize: i32, pub fullSize: i32, pub emptyMiddle: i32, pub startOn: i32, // startOn: the Windows key, 0 at the window in use, 1 at the mouse, 2 main monitor; counts for the whole PC
     pub bring: i32, // a window that shows what was opened from this desktop comes here
     pub comeback: i32, // windows go back when this monitor was off and returns
     pub wheel: i32, pub twice: i32, // wheel: 0 nothing, 1 volume, 2 next window, 3 shows and minimizes the one under the mouse; twice: on empty space, see kEmpty in design.cpp
@@ -274,6 +274,7 @@ impl Default for Design { fn default() -> Self { Design {
     volumeStep: 0,
     desktopOne: 1,
     previewSize: 1,
+    fullSize: 1,
     emptyMiddle: 0,
     startOn: 0,
     bring: 1,

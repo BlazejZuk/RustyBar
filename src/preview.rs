@@ -29,6 +29,7 @@ static g_awaySince: G<u64> = G::new(0);
 static g_dpi: G<u32> = G::new(96);
 static g_tracking: G<bool> = G::new(false);
 static g_hot: G<i32> = G::new(-1); // cell under the mouse
+static g_closing: G<HWND> = G::new(NO_WND); // it was told to close and may have a question first, which nothing should hide
 static g_hotX: G<bool> = G::new(false);
 static g_hotMedia: G<i32> = G::new(-2); // -1 previous, 0 play or pause, 1 next, -2 none
 const kHead: i32 = 36;
@@ -43,7 +44,8 @@ fn mediaRect(button: i32) -> RECT {
 }
 fn mediaHas(button: i32) -> bool { let m = g_media.get(); !m.id.empty() && (if button < 0 { m.previous } else if button > 0 { m.next } else { m.toggle }) }
 
-pub fn roundCorners(h: HWND) {
+pub fn roundCorners(h: HWND) { // for all of our small windows
+    staysInPeek(h);
     let round: u32 = 2; // DWMWCP_ROUND; older Windows ignores it
     let _ = unsafe { DwmSetWindowAttribute(h, DWMWINDOWATTRIBUTE(33) /* DWMWA_WINDOW_CORNER_PREFERENCE */, &round as *const u32 as *const _, 4) };
 }
@@ -124,6 +126,12 @@ fn hoverAt(p: POINT) {
     g_hot.set(hot);
     g_hotX.set(x);
     g_hotMedia.set(media);
+    peekHot();
+}
+fn peekHot() { // the window whose picture is under the mouse, or chosen with the keys, also shows in full size
+    let w = usize::try_from(g_hot.v()).ok().and_then(|i| g_cells.at(i)).map_or(NO_WND, |c| c.window);
+    if w != g_closing.v() { g_closing.set(NO_WND); }
+    peekAt(g_wnd.v(), if g_open.get().full && w != g_closing.v() { w } else { NO_WND });
 }
 
 unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -131,6 +139,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
     if g_wnd.v().0.is_null() || h != g_wnd.v() { return DefWindowProcW(h, msg, wp, lp); } // on its way in or out
     match msg {
         WM_PAINT => { softPaint(h, paint); return LRESULT(0); }
+        WM_TIMER => if peekDue(h, wp.0) { return LRESULT(0); },
         WM_ERASEBKGND => return LRESULT(1),
         WM_GETOBJECT => if let Some(a) = accessAnswer(h, wp, lp, &kSmallTeller) { return a; },
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
@@ -153,7 +162,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             let Some(w) = usize::try_from(g_hot.v()).ok().and_then(|i| g_cells.at(i)).map(|c| c.window) else { return LRESULT(0) };
             let close = msg == WM_MBUTTONUP || g_hotX.v();
             if !close || g_cells.len() == 1 { previewClose(); }
-            if close { let _ = PostMessageW(Some(w), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0)); }
+            if close { closeWindow(w); }
             else { activateWindow(w); }
             return LRESULT(0);
         }
@@ -162,6 +171,10 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
     DefWindowProcW(h, msg, wp, lp)
 }
 
+fn closeWindow(w: HWND) {
+    if !g_wnd.v().0.is_null() { g_closing.set(w); peekEnd(g_wnd.v()); }
+    unsafe { let _ = PostMessageW(Some(w), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0)); }
+}
 fn dropThumbs() {
     for c in g_cells.all() { if c.thumb != 0 { let _ = unsafe { DwmUnregisterThumbnail(c.thumb) }; } }
     g_cells.changeAll(|c| c.thumb = 0);
@@ -179,8 +192,8 @@ fn reset(keep: bool) { // keep: the window, for other pictures
     g_hotMedia.set(-2);
     g_hotX.set(false);
     g_tracking.set(false);
-    if keep { g_wnd.set(w); }
-    else if !w.0.is_null() { softClose(w, &pictures); }
+    if keep { g_wnd.set(w); peekAt(w, NO_WND); } // unless the mouse is on one of the other pictures soon
+    else if !w.0.is_null() { g_closing.set(NO_WND); peekEnd(w); softClose(w, &pictures); }
 }
 pub fn previewClose() { if smallIn(g_wnd.v()) { smallLeave(); } reset(false); }
 pub fn previewBlock() {
@@ -304,7 +317,7 @@ fn key(i: i32, key: VIRTUAL_KEY) -> bool {
     if key != VK_DELETE { return false; }
     let Some(w) = g_cells.at(i as usize).map(|c| c.window) else { return false };
     if g_cells.len() == 1 { previewClose(); }
-    unsafe { let _ = PostMessageW(Some(w), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0)); }
+    closeWindow(w);
     true
 }
 pub static kSmallPreview: Small = Small { wnd: || g_wnd.v(), name: || tr("Windows of this app"), parts, go, key, press };

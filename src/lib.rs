@@ -38,6 +38,7 @@ pub mod oldname;
 pub mod own;
 pub mod paint;
 pub mod panel;
+pub mod peek;
 pub mod pictures;
 pub mod places;
 pub mod popup;

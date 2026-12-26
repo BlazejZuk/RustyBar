@@ -159,6 +159,7 @@ pub fn runWatchdog(pid: u32) -> i32 {
                 WaitForSingleObject(p, INFINITE);
                 let _ = GetExitCodeProcess(p, &mut code);
                 let _ = CloseHandle(p);
+                if code != 0 { peekEndNow(); } // a window can still show in full size, with all others as glass
             }
             if barsAreUp() { return 0; } // a new copy has already taken over
             let crash = wasCrash(code) && !endingSession();
