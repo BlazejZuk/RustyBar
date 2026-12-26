@@ -44,8 +44,7 @@ fn mediaRect(button: i32) -> RECT {
 }
 fn mediaHas(button: i32) -> bool { let m = g_media.get(); !m.id.empty() && (if button < 0 { m.previous } else if button > 0 { m.next } else { m.toggle }) }
 
-pub fn roundCorners(h: HWND) { // for all of our small windows
-    staysInPeek(h);
+pub fn roundCorners(h: HWND) {
     let round: u32 = 2; // DWMWCP_ROUND; older Windows ignores it
     let _ = unsafe { DwmSetWindowAttribute(h, DWMWINDOWATTRIBUTE(33) /* DWMWA_WINDOW_CORNER_PREFERENCE */, &round as *const u32 as *const _, 4) };
 }
@@ -161,6 +160,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             }
             let Some(w) = usize::try_from(g_hot.v()).ok().and_then(|i| g_cells.at(i)).map(|c| c.window) else { return LRESULT(0) };
             let close = msg == WM_MBUTTONUP || g_hotX.v();
+            if !close && w == peeked() { peekStays(); }
             if !close || g_cells.len() == 1 { previewClose(); }
             if close { closeWindow(w); }
             else { activateWindow(w); }
@@ -310,7 +310,7 @@ fn go(i: i32) {
 fn press(i: i32, menu: bool) {
     let (i, n) = (i as usize, g_cells.len());
     if menu { return; }
-    if let Some(c) = g_cells.at(i) { previewClose(); activateWindow(c.window); }
+    if let Some(c) = g_cells.at(i) { if c.window == peeked() { peekStays(); } previewClose(); activateWindow(c.window); }
     else if let Some(&b) = mediaParts().get(i - n) { let id = g_media.get().id.clone(); mediaPress(&id, b); }
 }
 fn key(i: i32, key: VIRTUAL_KEY) -> bool {

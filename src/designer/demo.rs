@@ -414,13 +414,9 @@ pub fn paintStory(p: &Theatre, s: Story, v: i32, t: f32) {
             p.monitor(kOne, 1.0);
             let (a, o) = (on(kOne, 22.0, 10.0, 146.0, 104.0), on(kOne, 74.0, 24.0, 156.0, 96.0));
             let full = if yes { way(t, 2.6, 0.25) * (1.0 - way(t, 4.0, 0.25)) } else { 0.0 };
-            p.window(a, kBlue, 1.0 - full, false);
-            p.window(o, kOrange, 1.0 - full, true);
-            if full > 0.0 { // glass, and the window in front of it
-                p.fill(o, 3.0, seeing(Color::rgb(255, 255, 255), 0.16 * full));
-                p.line(o, 3.0, seeing(Color::rgb(255, 255, 255), 0.6 * full), 1.0);
-                p.window(a, kBlue, full, true);
-            }
+            p.window(a, kBlue, 1.0, false);
+            p.window(o, kOrange, 1.0, true);
+            p.window(a, kBlue, full, true);
             let b = buttonAt(kOne, 0, 3);
             p.bar(kOne, &[btn(kBlue, false, way(t, 0.9, 0.2)), btn(kOrange, true, 0.0), btn(kGreen, false, 0.0)], 0.92, 0.0, 0.0);
             let k = way(t, 1.3, 0.2) * (1.0 - way(t, 4.1, 0.2));

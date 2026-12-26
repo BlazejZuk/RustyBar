@@ -774,7 +774,6 @@ fn create(s: &Spec) {
     if s.space == Space::AppBar { reserve(&bar); }
     acceptDrops(bar.wnd(), &g_drops);
     blurBehind(bar.wnd(), &s.d);
-    staysInPeek(bar.wnd());
     if s.d.none == 0 {
         frame(&bar, seconds(), false);
         unsafe { let _ = ShowWindow(bar.wnd(), SW_SHOWNA); }

@@ -232,7 +232,7 @@ static kAll: &[Explained] = &[
     e("previewSize", "How large these small pictures of windows are."),
     e("previewDelay", "How long you have to point at a button until the picture appears. 1000 ms is one second."),
     more("fullSize", "While the mouse rests on a small picture, its window shows in full size at its real place.",
-        "All other windows turn into glass meanwhile. Nothing is moved or opened: as soon as the mouse leaves the picture, everything looks as before. A click on the picture takes you to the window. A minimized window shows this way too.", Play(Story::FullSize)),
+        "Your other windows stay as they are, and so does the other monitor. Nothing is moved or opened: as soon as the mouse leaves the picture, everything looks as before. A click on the picture takes you to the window. A minimized window shows this way too.", Play(Story::FullSize)),
     e("tips", "Shows the name of what you point at, for example of an app without a title or of a small icon beside the clock."),
     e("click", "What a click does on the button of the window that you are already using. A second click on a minimized window brings it back."),
     more("middle", "What happens when you press the mouse wheel down on the button of an app.",

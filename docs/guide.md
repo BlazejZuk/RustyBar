@@ -14,8 +14,8 @@ the first one: if it crashes, the Windows taskbar comes back at once and your ba
 - Drag a button to another bar, or right-click > Move to other monitor: move the window. With three or more monitors
   the menu names each of them ("the middle monitor", "the lower left monitor").
 - Hover over a button: preview of the window. Click it to switch, or click its X to close the window.
-  Rest the mouse on the preview for half a second and the window shows in full size at its real place, while all others turn into glass.
-  Move the mouse away and everything looks as before. "Point at a preview to see it full size" under Behaviour > Previews and names switches that off.
+  Rest the mouse on the preview for half a second and the window shows in full size at its real place, in front of the others.
+  Other monitors stay as they are. Move the mouse away and everything looks as before. "Point at a preview to see it full size" under Behaviour > Previews and names switches that off.
 - Drag along the same bar: reorder. Apps that are not pinned can stand between the pinned ones or before them; the bar
   remembers the place for the next time the app is open. Right-click a window: pin or unpin.
 - Tray icons are on both bars. The ones you keep visible in Windows sit on the bar, the rest are under
