@@ -63,9 +63,13 @@ Windows is the only target. Linux is just where Claude compiles and tests it.
 - `src/settings.rs` has the sections of the settings window beside the designer, `src/ui_h.rs` what they draw with.
 - `src/shell.rs` has the second copy (`runWatchdog`): after a crash it shows the taskbar and starts the bars again (`--again`), at most as often as
   `kReturns` says; the bars start a new one if it ends itself. Exit (code 0) and Task Manager (1) end RustyBar for good. `test/crash.sh` tries all of that.
+  It also asks the bars every few seconds whether they still answer (`waitForEnd`), and ends them after `kSilent`; `tests/waits.rs` tries that.
 - Any program can send our windows a message. What a message carries goes through `Parcels` (our own) or `pointedAt` (from Windows) in `src/base.rs`,
   never a pointer straight from wParam or lParam. Paths have no fixed length: `ofAnyLength`, `exePath` and the like in `src/util.rs`.
-- Nothing that waits belongs on the thread of the bars. The mouse hook of the panels has a thread of its own (`clicksTell` in `popup.rs`).
+- Ask `listens` (`src/ending.rs`) before a call that waits for another program's window: Windows calls a program hung only after five seconds. A window that has to be
+  moved and does not answer is tried again later (`Patience` in `src/launch.rs`, `late` in `src/places.rs`). A window that hangs gets a stand-in of class `Ghost`, which belongs to dwm.exe: `behindGhost`. Windows are closed
+  with `askToClose` and programs ended with `endPrograms`, never directly: those with administrator rights need Windows' question, which waits for the person.
+- Nothing that waits belongs on the thread of the bars. Jump lists are read by a `Reader`, and a menu takes what is there after a moment. The mouse hook of the panels has a thread of its own (`clicksTell` in `popup.rs`).
 - `src/pictures.rs` reads pictures and chosen icons from outside in a helper process with low trust (`--picture`, `--icon`) and keeps them in a format of our
   own; the bars only read that. `custom.rs` is the page for them, `paint.rs` the drawing on it. Never open a file from outside elsewhere.
 - `src/panel.rs` is the window for our own panels (sound, calendar, notifications in `notes.rs`); a new panel is one `PanelKind`. They exist because Windows

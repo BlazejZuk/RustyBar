@@ -7,7 +7,8 @@ It hides the Windows taskbar while it runs and shows it again when it exits. It 
 Windows is set up. A few small things it does write outside its own folder: "Start with Windows", if you switch that on; the sound
 output, if you pick another one on a bar; the place where Task Manager remembers its window, when you open it from a bar; and which
 random design this session has, a note that Windows drops when you sign out. A second, idle copy of RustyBar (you will see two in Task Manager) looks after
-the first one: if it crashes, the Windows taskbar comes back at once and your bars a moment later.
+the first one: if it crashes, the Windows taskbar comes back at once and your bars a moment later. If the bars hang and say nothing for
+half a minute, it ends them, and they start again in the same way.
 
 ## Using it
 - Click a pin: open the app on this monitor. Middle-click: open another window here.
@@ -18,6 +19,9 @@ the first one: if it crashes, the Windows taskbar comes back at once and your ba
   Other monitors stay as they are. Move the mouse away and everything looks as before. "Point at a preview to see it full size" under Behaviour > Previews and names switches that off.
 - Drag along the same bar: reorder. Apps that are not pinned can stand between the pinned ones or before them; the bar
   remembers the place for the next time the app is open. Right-click a window: pin or unpin.
+- An app that hangs does not close when you ask it to. Right-click its button then: the menu has "End task", which ends the program at once, and what
+  you did not save in it is lost. Hold Shift with the right-click to get it for any app; an app from the Microsoft Store usually needs that also when it hangs. A program with administrator rights
+  can be closed or ended only after Windows has asked you for permission.
 - Tray icons are on both bars. The ones you keep visible in Windows sit on the bar, the rest are under
   the ^ arrow. Right-click an empty spot > Choose which tray icons stay visible to change that.
 - Right-click a button: recent files and tasks of the app, and window commands.
@@ -26,6 +30,7 @@ the first one: if it crashes, the Windows taskbar comes back at once and your ba
   On a monitor with other scaling than the main one, where Windows cannot show its quick settings, RustyBar opens
   a panel of its own: the volume of the PC and of every app, a choice of speakers, and links to the settings.
   The designer (Tray and extras > Status icons open) can make it the standard on every bar.
+  Right-click them for the same panel, and for the sound and network settings of Windows.
 - Clock: a click opens Windows' notifications and calendar. Windows shows them on the main monitor only, so the other
   bars open a calendar of their own there, with week numbers; point at a day to see how far away it is.
 - Windows key: Start opens on the monitor of the window you are using, with its bar, also over full-screen apps.
@@ -33,7 +38,7 @@ the first one: if it crashes, the Windows taskbar comes back at once and your ba
   app's next window; add Shift for a new window.
 - Windows key + T brings the keyboard to the apps on the bar of the monitor you are using, and Windows key + B to the tray icons at its end.
   The arrow keys go from button to button, Tab to the next part of the bar and F6 to the bar of the next monitor. Enter presses a
-  button, Shift + Enter opens a new window of the app, and Shift + F10 or the menu key opens its menu (on the clock and other buttons that are no app: the menu of the bar). The arrow that points away from the edge of the screen
+  button, Shift + Enter opens a new window of the app, and Shift + F10 or the menu key opens its menu (on buttons that are no app: the menu of the bar, with the settings of Windows that belong to the clock, the bell and the status icons on top). The arrow that points away from the edge of the screen
   opens the pictures of an app's windows, where Delete closes one. Hidden icons, sound, calendar and the list of notifications work with
   the same keys; Page Up and Page Down turn the volume in larger steps and the calendar by a month. Escape goes back, in the end to the window you came from.
 - Drag a file onto a button: open it with that app, on this monitor. Rest on the button of an open window

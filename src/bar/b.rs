@@ -581,7 +581,7 @@ unsafe extern "system" fn barProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             if iconMouse(&bar, p, msg) { return DONE; }
             if it.kind == Kind::Window && middle == 3 { let _ = ShowWindowAsync(it.hwnd, SW_MINIMIZE); }
             if it.kind == Kind::Window && middle == 4 { if let Some(to) = nextMonitor(&bar) { moveWindows(&it, to); } }
-            if it.kind == Kind::Window && middle == 1 { let _ = PostMessageW(Some(it.hwnd), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0)); }
+            if it.kind == Kind::Window && middle == 1 { askToClose(&[it.hwnd]); }
             if middle != 0 { return DONE; }
             if it.kind == Kind::Pin { launchApp(&it.app, mon, None, None); }
             else if let Some(w) = if it.kind == Kind::Window { findWin(it.hwnd) } else { None } { launchApp(&startable(&id, &w.app), mon, None, None); }

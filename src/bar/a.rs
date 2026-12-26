@@ -7,7 +7,7 @@ use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, Lo
 use windows::Win32::System::Shutdown::LockWorkStation;
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount64};
 use windows::Win32::System::Threading::GetCurrentProcessId;
-use windows::Win32::UI::Input::KeyboardAndMouse::{keybd_event, RegisterHotKey, UnregisterHotKey, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, VK_DOWN, VK_CONTROL, VK_MENU, VK_SHIFT, VK_TAB, VK_VOLUME_MUTE};
+use windows::Win32::UI::Input::KeyboardAndMouse::{keybd_event, GetKeyState, RegisterHotKey, UnregisterHotKey, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, VK_DOWN, VK_CONTROL, VK_MENU, VK_SHIFT, VK_TAB, VK_VOLUME_MUTE};
 
 pub static g_theme: G<Theme> = G::new(Theme::new());
 pub fn popupFont() -> WString { g_designs.get().all.font.clone() }
@@ -518,8 +518,7 @@ fn moveAll(bar: &BarRef) {
     let v: Vec<HWND> = g_windows.all().iter().filter(|w| w.mon == mon).map(|w| w.hwnd).collect();
     for h in v {
         let low = unsafe { IsIconic(h) }.as_bool(); // moving brings it up, and nobody asked to see it
-        launchForget(h);
-        moveToMonitor(h, to);
+        moveAsked(h, to);
         if low { let _ = unsafe { ShowWindowAsync(h, SW_SHOWMINNOACTIVE) }; }
     }
 }
@@ -614,8 +613,7 @@ pub(super) fn emptyAction(bar: &BarRef, what: i32) { // kEmpty in design.rs has 
                 let on = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST); // counted from where the window is
                 let from = bars().into_iter().rfind(|b| b.get().mon == on).unwrap_or(bar.clone());
                 let Some(to) = nextMonitor(&from) else { return };
-                launchForget(h);
-                moveToMonitor(h, to);
+                moveAsked(h, to);
             }
             8 => { keybd_event(VK_VOLUME_MUTE.0 as u8, 0, KEYBD_EVENT_FLAGS(0), 0); keybd_event(VK_VOLUME_MUTE.0 as u8, 0, KEYEVENTF_KEYUP, 0); }
             _ => {}
@@ -680,8 +678,13 @@ fn monitorName(mon: HMONITOR) -> WString {
     tr1(if !n.isAt(0, 8, "monitor ") { "Move to the %1" } else { "Move to %1" }, &n)
 }
 
+/// Moving a window waits for its program. One that hangs stays where it is, or the bars would hang with it.
+fn moveAsked(h: HWND, to: HMONITOR) {
+    launchForget(h);
+    if listens(h, 500) { moveToMonitor(h, to); } else { logf!("{} does not answer, so it is not moved", baseName(&appOf(h).target)); }
+}
 pub(super) fn moveWindows(it: &Item, to: HMONITOR) {
-    for &h in &it.all { launchForget(h); moveToMonitor(h, to); }
+    for &h in &it.all { moveAsked(h, to); }
     activateWindow(it.hwnd);
 }
 
@@ -732,6 +735,7 @@ pub(super) fn menuFor(bar: &BarRef, it: Item, at: POINT) {
     const Group: i32 = 8; const Centre: i32 = 9; const Hide: i32 = 10; const Search_: i32 = 11; const TaskView_: i32 = 12; const Widgets_: i32 = 13; const Bell_: i32 = 14;
     const Picture_: i32 = 15; const Plain_: i32 = 16; const Home: i32 = 17; const Auto: i32 = 18; const Icons: i32 = 19; const TaskMgr: i32 = 20; const Peek: i32 = 21;
     const Settings_: i32 = 22; const Design_: i32 = 23; const Options_: i32 = 24; const Exit_: i32 = 25; const Strict: i32 = 26;
+    const End_: i32 = 27; const Sound_: i32 = 28; const Page: i32 = 40;
     const Room: i32 = 50; const Size_: i32 = 80; const Move: i32 = 100; const Look: i32 = 200; const Jump: i32 = 1000;
     let mut looks: Vec<NamedDesign> = Vec::new();
     let w = if it.kind == Kind::Window { findWin(it.hwnd) } else { None };
@@ -742,7 +746,19 @@ pub(super) fn menuFor(bar: &BarRef, it: Item, at: POINT) {
         return;
     }
     if it.kind == Kind::Window && w.is_none() { unsafe { let _ = DestroyMenu(m); } return; }
+    // What Windows offers for these buttons of its own taskbar comes first
+    let pages: &[(&str, &str)] = match it.kind {
+        Kind::Quick => &[("Sound settings", "ms-settings:sound"), ("Network settings", "ms-settings:network-status")],
+        Kind::Clock => &[("Set date and time", "ms-settings:dateandtime"), ("Notification settings", "ms-settings:notifications")],
+        Kind::Bell => &[("Notification settings", "ms-settings:notifications")],
+        _ => &[],
+    };
     let many = it.all.len() > 1;
+    // A program that hangs does not close when it is asked to. With Shift held, "End task" is there for every app.
+    let mut stuck: Vec<HWND> = if it.kind != Kind::Window { vec![] }
+        else if bar.get().key < 0 && unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0 { it.all.clone() }
+        else { silentOnes(&it.all) };
+    stuck.retain(|&h| programToEnd(h).is_some());
     let mut rooms: Vec<(WString, WString)> = Vec::new(); // the monitors a rule can name
     let home = |rooms: &mut Vec<(WString, WString)>| {
         let h = ruleOf(&app).monitor;
@@ -789,6 +805,7 @@ pub(super) fn menuFor(bar: &BarRef, it: Item, at: POINT) {
             append(m, PLAIN, Max_ as usize, if unsafe { IsZoomed(w.hwnd) }.as_bool() { tr("Restore size") } else { tr("Maximize") });
         }
         append(m, PLAIN, Close_ as usize, if many { tr("Close all windows") } else { tr("Close window") });
+        if !stuck.is_empty() { append(m, PLAIN, End_ as usize, tr("End task (what is not saved is lost)")); }
     } else if it.kind == Kind::Pin {
         append(m, PLAIN, New as usize, tr1("Open %1", &app.name));
         home(&mut rooms);
@@ -808,6 +825,9 @@ pub(super) fn menuFor(bar: &BarRef, it: Item, at: POINT) {
         option(TaskView_, hasPart(d, Kind::TaskView), tr("Task view button"));
         option(Widgets_, hasPart(d, Kind::Widgets), tr("Widgets button"));
         option(Bell_, hasPart(d, Kind::Bell), tr("Notification bell"));
+        if it.kind == Kind::Quick { append(m, PLAIN, Sound_ as usize, tr("Volume of every app, and speakers")); }
+        for (i, page) in pages.iter().enumerate() { append(m, PLAIN, Page as usize + i, tr(page.0)); }
+        if !pages.is_empty() { appendLine(m); }
         append(m, PLAIN, Options_ as usize, tr("RustyBar settings\u{2026}"));
         append(m, PLAIN, Design_ as usize, tr("Design this bar\u{2026}"));
         let list = newMenu();
@@ -836,8 +856,8 @@ pub(super) fn menuFor(bar: &BarRef, it: Item, at: POINT) {
     let target = w.map_or(HWND::default(), |w| w.hwnd);
     let mut jump: Vec<JumpItem> = Vec::new();
     if it.kind == Kind::Window || it.kind == Kind::Pin {
-        jump = jumpList(&startable(&id, &app));
-        if jump.is_empty() && !app.aumid.empty() { jump = jumpList(&app); }
+        let start = startable(&id, &app);
+        jump = if app.aumid.empty() { jumpList(&[start]) } else { jumpList(&[start, app.clone()]) };
         let mut at = 0; // above our own commands, as in Windows
         for (i, j) in jump.iter().enumerate() {
             if j.kind == JumpKind::Header && at != 0 { insertLine(m, at); at += 1; }
@@ -886,7 +906,9 @@ pub(super) fn menuFor(bar: &BarRef, it: Item, at: POINT) {
         Unpin_ => unpin(&id, &app),
         Min_ => unsafe { if IsIconic(target).as_bool() { activateWindow(target); } else { let _ = ShowWindowAsync(target, SW_MINIMIZE); } },
         Max_ => unsafe { let _ = ShowWindowAsync(target, if IsZoomed(target).as_bool() { SW_RESTORE } else { SW_MAXIMIZE }); },
-        Close_ => for &h in &it.all { unsafe { let _ = PostMessageW(Some(h), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0)); } },
+        Close_ => askToClose(&it.all),
+        End_ => endPrograms(&stuck),
+        Sound_ => { let (dpi, edge, button) = { let b = bar.get(); (b.dpi, b.d.edge, onScreen(&b, it.rc)) }; panelToggle(&kSoundPanel, mon, dpi, &button, edge); }
         Home => { let mut r = ruleOf(&app); r.monitor = if r.monitor == id { WString::new() } else { id.clone() }; setRule(&app, &r); return; }
         Picture_ => { chooseIcon(bar.wnd(), &app); return; }
         Plain_ => { plainIcon(&app); barsIconsChanged(); return; }
@@ -906,7 +928,8 @@ pub(super) fn menuFor(bar: &BarRef, it: Item, at: POINT) {
         Settings_ => launchSettings("ms-settings:display", mon),
         Peek => peek(true),
         Exit_ => { requestExit(); return; }
-        _ => if c >= Look && c < Jump { *d = looks[(c - Look) as usize].d.clone(); keepWhole(d, &was); }
+        _ => if c >= Page && c < Room { launchSettings(pages[(c - Page) as usize].1, mon); }
+            else if c >= Look && c < Jump { *d = looks[(c - Look) as usize].d.clone(); keepWhole(d, &was); }
     }
     if !same(d, &was) {
         all.save();
