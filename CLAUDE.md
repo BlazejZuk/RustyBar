@@ -51,6 +51,8 @@ Windows is the only target. Linux is just where Claude compiles and tests it.
 - A web app (`webAppIds` in `src/apps.rs`) gets its picture by its ID, never from its window or its program: both can show the logo of the browser. The test build knows one, `webapp.exe`.
 - `src/rules.rs` has the rules for the monitor and size of windows (`rules.txt`, and `monitors.txt` per app), `launch.rs` acts
   on them. Windows gets place and size of a window without scaling of its own wrong when one `SetWindowPos` sets both.
+- Windows that Explorer opens from a folder go to the monitor of that folder (`besideFolder` in `launch.rs`), also dialogs that belong to a hidden window; the log says the
+  class of each. `test/folder.sh` tries it with stand-ins that have Explorer's names; the real ones need a real PC.
 - Bring a minimized window back only through `activateWindow` in `launch.rs`: SW_RESTORE asked twice takes a maximized window out of that state.
   `test/states.sh` tries that with slow apps, and "show desktop" at the outermost pixel. Wine does not tell other programs whether a minimized window was maximized.
 - Without a mouse: in the settings window every control is a stop (`src/designer/stops.rs`): `clicked` makes one, `stop`, `called` and `label` name it, `together` makes a group
