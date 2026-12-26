@@ -11,7 +11,7 @@ use windows::Win32::Storage::FileSystem::{CreateFileW, DeleteFileW, GetFileAttri
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, IServiceProvider, CLSCTX_INPROC_SERVER, CLSCTX_LOCAL_SERVER, COINIT_MULTITHREADED};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetTickCount64;
-use windows::Win32::System::Threading::{CreateProcessW, GetCurrentProcessId, GetExitCodeProcess, OpenMutexW, OpenProcess, Sleep, WaitForSingleObject, INFINITE, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, STARTUPINFOW, SYNCHRONIZATION_SYNCHRONIZE};
+use windows::Win32::System::Threading::{CreateProcessW, GetCurrentProcessId, GetExitCodeProcess, GetProcessId, OpenMutexW, OpenProcess, Sleep, TerminateProcess, WaitForSingleObject, INFINITE, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, STARTUPINFOW, SYNCHRONIZATION_SYNCHRONIZE};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, RegisterHotKey, SendInput, INPUT, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT};
 use windows::Win32::UI::Shell::{IAppVisibility, IShellDispatch4, SHAppBarMessage, Shell, ABM_GETSTATE, ABS_AUTOHIDE, APPBARDATA};
 
@@ -149,14 +149,57 @@ pub fn startWatchdog(known: u32) {
         }
     });
 }
+// Bars that hang are worse than bars that crashed: nothing ends, so nobody would bring the taskbar back. The second copy asks them now and then
+// whether they are there, and ends them when they say nothing for long. After that all goes on as after a crash.
+const kLook: u32 = 5000;
+pub const kPatience: u64 = 30000;
+const kHung: u32 = 0xCFFFFFFF; // what Windows gives a program that it ends for this reason
+#[derive(Default)] pub struct Silence { ms: u64, heard: bool }
+impl Silence {
+    /// passed: ms since the last look. True: that was too long. Until the first answer they are still starting, perhaps together with all of Windows.
+    pub fn tooLong(&mut self, answered: bool, passed: u64, patience: u64) -> bool {
+        if answered { *self = Silence { ms: 0, heard: true }; return false; }
+        self.ms += min(passed, patience / 3); // the PC can have slept in between
+        self.ms >= if self.heard { patience } else { patience * 4 }
+    }
+}
+/// The hidden main window of these bars; None: not there yet, or they are about to end
+fn mainWindowOf(pid: u32) -> Option<HWND> {
+    let mut h = None;
+    while let Ok(next) = unsafe { FindWindowExW(None, h, wz!("RustyBar.Main"), PCWSTR::null()) } {
+        let mut of = 0u32;
+        unsafe { GetWindowThreadProcessId(next, Some(&mut of)); }
+        if of == pid { return Some(next); }
+        h = Some(next);
+    }
+    None
+}
+/// Waits until this program has ended, and ends it if it hangs
+pub fn waitForEnd(p: HANDLE, look: u32, patience: u64) {
+    unsafe {
+        let (pid, mut silence, mut last) = (GetProcessId(p), Silence::default(), GetTickCount64());
+        while WaitForSingleObject(p, look) == WAIT_TIMEOUT {
+            let main = mainWindowOf(pid);
+            let answered = main.is_some_and(|h| answers(h, look));
+            let now = GetTickCount64();
+            if silence.tooLong(answered, now.wrapping_sub(last), patience) {
+                logf!("RustyBar does not answer any more, ending it");
+                let _ = TerminateProcess(p, if main.is_some() { kHung } else { 1 }); // without its window it was on its way out, and stays closed
+                WaitForSingleObject(p, 5000);
+                return;
+            }
+            last = now;
+        }
+    }
+}
 pub fn runWatchdog(pid: u32) -> i32 {
     unsafe {
-        let mut bars = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok();
+        let mut bars = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE, false, pid).ok();
         let mut returns: Vec<u64> = Vec::new(); // when it was started again
         loop {
             let mut code = 0u32;
             if let Some(p) = bars.take() {
-                WaitForSingleObject(p, INFINITE);
+                waitForEnd(p, kLook, kPatience);
                 let _ = GetExitCodeProcess(p, &mut code);
                 let _ = CloseHandle(p);
             }

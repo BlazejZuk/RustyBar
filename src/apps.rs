@@ -548,11 +548,12 @@ fn windowIcon(h: HWND, a: &App, now: &BitmapPtr, is: &mut usize) -> BitmapPtr { 
     if let Some(b) = webAppIcon(a, 64) { return Some(b); }
     if !isStoreApp(a) {
         // Web apps of a browser sometimes name an icon with nothing in it, so each is tried until one shows something.
+        let mut silent = false; // it did not answer, and asking for the other size would only wait once more
         for from in 0..4 {
             let mut r = 0usize;
             unsafe {
                 match from {
-                    0 | 1 => if SendMessageTimeoutW(h, WM_GETICON, WPARAM(if from == 0 { ICON_BIG } else { ICON_SMALL2 } as usize), LPARAM(0), SMTO_ABORTIFHUNG | SMTO_BLOCK, 60, Some(&mut r)).0 == 0 { r = 0; },
+                    0 | 1 => if silent {} else if SendMessageTimeoutW(h, WM_GETICON, WPARAM(if from == 0 { ICON_BIG } else { ICON_SMALL2 } as usize), LPARAM(0), SMTO_ABORTIFHUNG | SMTO_BLOCK, 60, Some(&mut r)).0 == 0 { r = 0; silent = true; },
                     2 => r = GetClassLongPtrW(h, GCLP_HICON),
                     _ => r = GetClassLongPtrW(h, GCLP_HICONSM),
                 }

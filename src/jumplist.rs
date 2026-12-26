@@ -6,7 +6,9 @@
 use crate::common::*;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::mpsc::{channel, sync_channel, Sender, SyncSender};
+use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::time::Duration;
 use windows::Win32::Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_AppUserModel_IsDestListSeparator, PKEY_Title};
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FindClose, FindFirstFileW, FindNextFileW, GetFileSize, ReadFile, FILE_ATTRIBUTE_DIRECTORY, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
@@ -298,13 +300,60 @@ pub fn appIdOf(a: &App) -> WString {
     idFromPath(&a.target)
 }
 
-pub fn jumpList(a: &App) -> Vec<JumpItem> {
+// The files are read on a thread of their own: an entry can be on a drive that does not answer, and a virus scanner may want to see the file first.
+// A menu waits only a moment for its list. One that comes too late is there when the menu opens the next time.
+#[derive(Clone)] pub struct ListOf { pub id: WString, pub name: WString } // name: of the program, for the log
+type Lists = Mutex<BTreeMap<WString, Vec<JumpItem>>>;
+struct Ask { of: Vec<ListOf>, reply: SyncSender<Vec<JumpItem>> }
+pub struct Reader { asks: Sender<Ask>, known: Arc<Lists> }
+fn keyOf(of: &[ListOf]) -> WString { of.first().map_or(WString::new(), |o| o.id.clone()) }
+impl Reader {
+    pub fn new(read: fn(&ListOf) -> Vec<JumpItem>) -> Self {
+        let (asks, heard) = channel::<Ask>();
+        let known: Arc<Lists> = Arc::default();
+        let keep = known.clone();
+        std::thread::spawn(move || while let Ok(mut ask) = heard.recv() {
+            while let Ok(newer) = heard.try_recv() { ask = newer; } // the menus of the others are gone
+            unsafe { let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); }
+            let list = ask.of.iter().map(read).find(|l| !l.is_empty()).unwrap_or_default();
+            unsafe { CoUninitialize(); } // between two menus nobody here would answer the messages that COM gets
+            {
+                let mut k = keep.lock().unwrap_or_else(|e| e.into_inner());
+                if k.len() >= 200 { k.clear(); }
+                k.insert(keyOf(&ask.of), list.clone());
+            }
+            let _ = ask.reply.try_send(list);
+        });
+        Reader { asks, known }
+    }
+    /// The list of the first of these that has one, or what it was the last time if that takes longer than this
+    pub fn ask(&self, of: Vec<ListOf>, most: Duration) -> Vec<JumpItem> {
+        let (reply, answer) = sync_channel(1);
+        let (key, name) = (keyOf(&of), of.first().map_or(WString::new(), |o| o.name.clone()));
+        let _ = self.asks.send(Ask { of, reply });
+        answer.recv_timeout(most).unwrap_or_else(|_| {
+            let old = self.known.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned().unwrap_or_default();
+            logf!("jump list for {}: not there in time, {} lines from before", name, old.len());
+            old
+        })
+    }
+}
+fn readJumpList(of: &ListOf) -> Vec<JumpItem> {
     let mut out: Vec<JumpItem> = vec![];
-    let id = appIdOf(a);
-    if id.empty() { return out; }
-    let file = knownFolder(&FOLDERID_Recent) + "\\CustomDestinations\\" + jumpListFileId(&id) + ".customDestinations-ms";
-    let custom = readCustomJumpList(&file, &id, &mut out);
-    if !custom { out.clear(); addRecent(&id, false, &mut out); }
-    logf!("jump list for {}: {} lines{}", baseName(&a.target), out.len() as u32, if custom { ", custom" } else { "" });
+    let file = knownFolder(&FOLDERID_Recent) + "\\CustomDestinations\\" + jumpListFileId(&of.id) + ".customDestinations-ms";
+    let custom = readCustomJumpList(&file, &of.id, &mut out);
+    if !custom { out.clear(); addRecent(&of.id, false, &mut out); }
+    logf!("jump list for {}: {} lines{}", of.name, out.len() as u32, if custom { ", custom" } else { "" });
     out
+}
+/// The list of the first of these apps that has one
+pub fn jumpList(apps: &[App]) -> Vec<JumpItem> {
+    static reader: OnceLock<Reader> = OnceLock::new();
+    let mut of: Vec<ListOf> = vec![];
+    for a in apps {
+        let id = appIdOf(a);
+        if !id.empty() && !of.iter().any(|o| o.id == id) { of.push(ListOf { id, name: baseName(&a.target) }); }
+    }
+    if of.is_empty() { return vec![]; }
+    reader.get_or_init(|| Reader::new(readJumpList)).ask(of, Duration::from_millis(200))
 }

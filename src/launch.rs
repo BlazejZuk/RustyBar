@@ -126,7 +126,7 @@ fn openInStoreApp(id: WString, files: Vec<WString>) {
 }
 
 // The one of the windows crate makes an Error of the result, which can change what GetLastError says.
-fn shellExecute(ei: &mut SHELLEXECUTEINFOW) -> (bool, u32) {
+pub(crate) fn shellExecute(ei: &mut SHELLEXECUTEINFOW) -> (bool, u32) {
     windows_core::link!("shell32.dll" "system" fn ShellExecuteExW(info: *mut SHELLEXECUTEINFOW) -> BOOL);
     unsafe {
         let ok = ShellExecuteExW(ei).as_bool();
@@ -748,7 +748,7 @@ fn bringForward(h: HWND) {
         claimInput();
         if SetForegroundWindow(top).as_bool() && isInFront(h) { return; }
         let (other, me) = (if !fg.0.is_null() { GetWindowThreadProcessId(fg, None) } else { 0 }, GetCurrentThreadId());
-        if g_tries.v() >= 2 && other != 0 && other != me && !IsHungAppWindow(fg).as_bool() && AttachThreadInput(me, other, true).as_bool() {
+        if g_tries.v() >= 2 && other != 0 && other != me && answers(fg, 60) && AttachThreadInput(me, other, true).as_bool() { // from one that hangs we would catch it
             let _ = SetForegroundWindow(top); // sharing the front program's input lifts the rule
             let _ = AttachThreadInput(me, other, false);
             if isInFront(h) { return; }

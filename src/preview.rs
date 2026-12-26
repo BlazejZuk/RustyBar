@@ -173,7 +173,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
 
 fn closeWindow(w: HWND) {
     if !g_wnd.v().0.is_null() { g_closing.set(w); peekEnd(g_wnd.v()); }
-    unsafe { let _ = PostMessageW(Some(w), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0)); }
+    askToClose(&[w]);
 }
 fn dropThumbs() {
     for c in g_cells.all() { if c.thumb != 0 { let _ = unsafe { DwmUnregisterThumbnail(c.thumb) }; } }
