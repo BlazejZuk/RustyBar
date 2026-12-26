@@ -12,13 +12,13 @@ pub use windows::Win32::Graphics::Gdi::*;
 pub use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub use crate::{access::*, apps::*, bar::*, boxes::*, calendar::*, canvas::*, clicks::*, config::*, copies::*, custom::*, design::*, designer::*, drop::*, effects::*, files::*, follow::*, frames::*,
-    jumplist::*, lang::*, launch::*, app::*, media::*, mixer::*, motion::*, notes::*, notify::*, oldname::*, own::*, panel::*, pictures::*, places::*, popup::*, preview::*, render::*, rules::*,
+    jumplist::*, lang::*, launch::*, app::*, media::*, mixer::*, motion::*, notes::*, notify::*, oldname::*, own::*, panel::*, peek::*, pictures::*, places::*, popup::*, preview::*, render::*, rules::*,
     shell::*, show::*, small::*, sound::*, status::*, tray::*, util::*};
 pub use crate::design_h::*;
 
 pub const APP_NAME: &str = "RustyBar";
 pub const APP_TITLE: &str = "RustyBar"; // shown to people; APP_NAME is for files and the registry
-pub const APP_VERSION: &str = "0.20";
+pub const APP_VERSION: &str = "0.22";
 
 /// std::shared_ptr<Gdiplus::Bitmap>
 pub type BitmapPtr = Option<Arc<Bitmap>>;
@@ -159,8 +159,8 @@ impl Default for Config { fn default() -> Self { Self::new() } }
 
 // ---- bar.cpp
 #[derive(Clone)]
-pub struct Hover { pub window: HWND, pub windows: Vec<HWND>, pub mon: HMONITOR, pub dpi: u32, pub button: RECT, pub edge: i32, pub delay: i32, pub size: i32 } // delay: in ms, -1 for only when clicked
-impl Default for Hover { fn default() -> Self { Self { window: HWND::default(), windows: vec![], mon: HMONITOR::default(), dpi: 96, button: RECT::default(), edge: 0, delay: 300, size: 1 } } }
+pub struct Hover { pub window: HWND, pub windows: Vec<HWND>, pub mon: HMONITOR, pub dpi: u32, pub button: RECT, pub edge: i32, pub delay: i32, pub size: i32, pub full: bool } // delay: in ms, -1 for only when clicked; full: its windows also show in full size, see peek.rs
+impl Default for Hover { fn default() -> Self { Self { window: HWND::default(), windows: vec![], mon: HMONITOR::default(), dpi: 96, button: RECT::default(), edge: 0, delay: 300, size: 1, full: true } } }
 // The colours of pop-ups and previews, which follow the design for all monitors.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Theme {

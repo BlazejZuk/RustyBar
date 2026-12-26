@@ -205,6 +205,7 @@ static kFields: &[Field] = &[
     YES!(preview, "Mouse and clicks", "Preview of the window under the mouse", None),
     ONE!(previewSize, 4, "Mouse and clicks", "Size of previews", "Small|Normal|Large|Very large", Some(|d| d.preview != 0)),
     NUM!(previewDelay, 50, 2000, "Mouse and clicks", "Preview after", "ms", Some(|d| d.preview != 0)),
+    YES!(fullSize, "Mouse and clicks", "Point at a preview to see it full size", Some(|d| d.preview != 0)),
     YES!(tips, "Mouse and clicks", "Names under the mouse", None),
     ONE!(click, 2, "Mouse and clicks", "Click on the window in use", "Minimizes it|Nothing", None),
     ONE!(middle, 5, "Mouse and clicks", "Middle click on an app", "Opens another window|Closes the window|Nothing|Minimizes the window|Moves it to the next monitor", None),

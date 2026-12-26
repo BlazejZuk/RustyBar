@@ -14,6 +14,8 @@ the first one: if it crashes, the Windows taskbar comes back at once and your ba
 - Drag a button to another bar, or right-click > Move to other monitor: move the window. With three or more monitors
   the menu names each of them ("the middle monitor", "the lower left monitor").
 - Hover over a button: preview of the window. Click it to switch, or click its X to close the window.
+  Rest the mouse on the preview for half a second and the window shows in full size at its real place, in front of the others.
+  Other monitors stay as they are. Move the mouse away and everything looks as before. "Point at a preview to see it full size" under Behaviour > Previews and names switches that off.
 - Drag along the same bar: reorder. Apps that are not pinned can stand between the pinned ones or before them; the bar
   remembers the place for the next time the app is open. Right-click a window: pin or unpin.
 - Tray icons are on both bars. The ones you keep visible in Windows sit on the bar, the rest are under
@@ -101,7 +103,7 @@ It is the section Designer of that window. Right-click an empty spot > Design th
 - Own parts: up to three parts with any text, live values such as `{week}`, `{time Tokyo}` or `{free C}`, a
   picture, and a program, folder or web address that a click opens. The page has examples.
 - Mouse and clicks: what a middle click, a double click on empty space and the mouse wheel do, and when
-  previews appear.
+  previews appear, and whether they also show the window in full size.
 - App boxes: frames, pills, glass, neon, tabs and more around the buttons of apps, also in the colour of each app's icon.
 - Animation: 13 moving backgrounds (northern lights, neon grid, snow, an equalizer that follows the sound and more) that react to the mouse, a
   light that runs along the edge, and how buttons arrive, start, ask for attention and react to a click. The ready-made

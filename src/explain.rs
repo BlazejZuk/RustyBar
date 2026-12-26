@@ -4,7 +4,7 @@ use crate::common::*;
 
 /// What moves in the picture. The scenes are drawn in src/designer/demo.rs, one variant for each choice of the setting.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Story { DesktopOne, AllMonitors, StartOn, Comeback, Bring, AutoHide, HideWhen, Reserve, Solid, Faint, Group, GroupClick, Middle, Wheel, Preview, RuleSize }
+pub enum Story { DesktopOne, AllMonitors, StartOn, Comeback, Bring, AutoHide, HideWhen, Reserve, Solid, Faint, Group, GroupClick, Middle, Wheel, Preview, FullSize, RuleSize }
 /// What the example bars do meanwhile
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Acting { Rest, Point, Flash, Start, Arrive }
@@ -231,6 +231,8 @@ static kAll: &[Explained] = &[
         "Click the picture to go to the window, or its X to close it. For apps that play music or video there are also buttons to pause and skip.", Play(Story::Preview)),
     e("previewSize", "How large these small pictures of windows are."),
     e("previewDelay", "How long you have to point at a button until the picture appears. 1000 ms is one second."),
+    more("fullSize", "While the mouse rests on a small picture, its window shows in full size at its real place.",
+        "Your other windows stay as they are, and so does the other monitor. Nothing is moved or opened: as soon as the mouse leaves the picture, everything looks as before. A click on the picture takes you to the window. A minimized window shows this way too.", Play(Story::FullSize)),
     e("tips", "Shows the name of what you point at, for example of an app without a title or of a small icon beside the clock."),
     e("click", "What a click does on the button of the window that you are already using. A second click on a minimized window brings it back."),
     more("middle", "What happens when you press the mouse wheel down on the button of an app.",

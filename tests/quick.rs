@@ -266,3 +266,12 @@ fn aWebAppIsNotItsBrowser() {
     assert_eq!(ids(&app(chrome, "", "Chrome"), vec![music, app(chrome, "", "Chrome")]), None, "the browser itself");
     assert_eq!(ids(&app("C:\\t\\left.exe", "", ""), vec![app("C:\\t\\left.exe", "", "")]), None);
 }
+#[test]
+fn aPictureInFullSizeHasNoInvisibleEdges() {
+    let r = rc(93, 100, 507, 407); // 7 left, right and below
+    let whole = rc(100, 100, 500, 400);
+    assert_eq!(withoutEdges(&r, SIZE { cx: 400, cy: 300 }, 96), whole);
+    assert_eq!(withoutEdges(&r, SIZE { cx: 160, cy: 28 }, 96), withoutEdges(&r, SIZE::default(), 96), "a picture of another size says nothing about the edges");
+    let own = withoutEdges(&r, SIZE::default(), 96);
+    assert!(own.top == 100 && own.left > 93 && own.left < 110 && own.right < 507 && own.bottom < 407);
+}

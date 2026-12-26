@@ -509,7 +509,7 @@ pub fn behaviourPage(r: &RECT, y: i32) -> i32 {
     if g_target.get().empty() { y += heading(r, y, "Keys", ""); y += fieldList(r, y, &fieldsOfNums(&[num!(startOn), num!(key1), num!(key2), num!(key3)]), 0); }
     if g_target.get().empty() { y += nightRows(r, y); }
     y += heading(r, y, "Previews and names", "");
-    y += fieldList(r, y, &fieldsOfNums(&[num!(preview), num!(previewSize), num!(previewDelay), num!(tips)]), 0);
+    y += fieldList(r, y, &fieldsOfNums(&[num!(preview), num!(previewSize), num!(previewDelay), num!(fullSize), num!(tips)]), 0);
     y += heading(r, y, "Hiding", "");
     y += fieldList(r, y, &fieldsOfNums(&[num!(autoHide), num!(hideWhen), num!(showDelay), num!(hideDelay), num!(reserve), num!(faint), num!(solid)]), 0);
     y += heading(r, y, "Buttons and windows", "");

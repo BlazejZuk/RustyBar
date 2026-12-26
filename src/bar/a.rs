@@ -476,6 +476,7 @@ pub(super) fn hoverOf(b: &Bar, it: &Item) -> Hover {
     v.button = match b.items.iter().position(|i| std::ptr::eq(i, it)) { Some(n) => buttonOnScreen(b, n), None => onScreen(b, it.rc) }; // it can be a copy
     v.edge = b.d.edge;
     v.size = b.d.previewSize;
+    v.full = b.d.fullSize != 0;
     v.delay = if b.d.preview != 0 { b.d.previewDelay } else { -1 };
     v
 }

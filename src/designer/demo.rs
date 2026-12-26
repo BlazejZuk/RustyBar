@@ -8,7 +8,7 @@ pub const kStage: (i32, i32) = (424, 160);
 /// How long one round takes, in seconds, and the moment that says most when nothing may move
 pub fn lasts(s: Story) -> f32 { match s { Story::HideWhen | Story::Group | Story::Comeback => 5.4, Story::Middle | Story::StartOn | Story::RuleSize => 3.8, _ => 4.8 } }
 pub fn bestMoment(s: Story) -> f32 {
-    match s { Story::DesktopOne => 2.4, Story::StartOn => 2.6, Story::Comeback => 4.6, Story::Bring | Story::Middle | Story::RuleSize => 3.2, Story::AutoHide => 2.4, Story::HideWhen => 2.9, Story::Group => 2.5, _ => 2.2 }
+    match s { Story::DesktopOne => 2.4, Story::StartOn => 2.6, Story::Comeback => 4.6, Story::Bring | Story::Middle | Story::RuleSize => 3.2, Story::AutoHide => 2.4, Story::HideWhen => 2.9, Story::Group => 2.5, Story::FullSize => 3.2, _ => 2.2 }
 }
 /// What there is to see, in words
 pub fn says(s: Story, variant: i32) -> &'static str {
@@ -29,6 +29,7 @@ pub fn says(s: Story, variant: i32) -> &'static str {
         Story::Middle => one(&["Another window of the same app opens.", "The window closes.", "Nothing happens.", "The window goes down to the bar.", "The window moves to the other monitor."]),
         Story::Wheel => one(&["Nothing happens.", "The volume goes up or down.", "Each notch goes to the next window.", "Turning up shows the window, turning down minimizes it."]),
         Story::Preview => one(&["Only the button lights up.", "A small picture of the window appears. A click on it takes you there."]),
+        Story::FullSize => one(&["Only the small picture appears.", "The window shows in full size until the mouse leaves the small picture."]),
         Story::RuleSize => one(&["The window keeps its size and its place on the monitor.", "The window keeps its size and goes to the middle.", "The window fills the monitor."]),
     }
 }
@@ -408,6 +409,24 @@ pub fn paintStory(p: &Theatre, s: Story, v: i32, t: f32) {
             let mut stops = vec![(0.0, 290.0, 50.0), (1.1, b.0, b.1 - 1.0)];
             if yes { stops.push((2.8, b.0 + 6.0, b.1 - 38.0)); }
             p.mouse(along(t, &stops), if yes { &[3.2] } else { &[] }, t);
+        }
+        Story::FullSize => {
+            p.monitor(kOne, 1.0);
+            let (a, o) = (on(kOne, 22.0, 10.0, 146.0, 104.0), on(kOne, 74.0, 24.0, 156.0, 96.0));
+            let full = if yes { way(t, 2.6, 0.25) * (1.0 - way(t, 4.0, 0.25)) } else { 0.0 };
+            p.window(a, kBlue, 1.0, false);
+            p.window(o, kOrange, 1.0, true);
+            p.window(a, kBlue, full, true);
+            let b = buttonAt(kOne, 0, 3);
+            p.bar(kOne, &[btn(kBlue, false, way(t, 0.9, 0.2)), btn(kOrange, true, 0.0), btn(kGreen, false, 0.0)], 0.92, 0.0, 0.0);
+            let k = way(t, 1.3, 0.2) * (1.0 - way(t, 4.1, 0.2));
+            if k > 0.0 {
+                let q = [b.0 - 30.0, kOne[1] + kOne[3] - kBar - 46.0 + 6.0 * (1.0 - k), 60.0, 42.0];
+                p.fill(q, 4.0, seeing(Color::rgb(34, 37, 47), k));
+                p.line([q[0] + 1.0, q[1] + 1.0, 58.0, 40.0], 4.0, seeing(Color::rgb(110, 180, 255), k * during(t, 2.2, 3.8)), 1.4);
+                p.window([q[0] + 6.0, q[1] + 6.0, 48.0, 31.0], kBlue, k, true);
+            }
+            p.mouse(along(t, &[(0.0, 290.0, 50.0), (1.1, b.0, b.1 - 1.0), (2.3, b.0 + 6.0, b.1 - 28.0), (3.3, b.0 + 6.0, b.1 - 28.0), (4.1, 296.0, 60.0)]), &[], t);
         }
         Story::RuleSize => {
             for m in [kLeft, kRight] { p.monitor(m, 1.0); }
