@@ -55,6 +55,8 @@ Windows is the only target. Linux is just where Claude compiles and tests it.
   class of each. `test/folder.sh` tries it with stand-ins that have Explorer's names; the real ones need a real PC.
   What is started by a click or Enter in a folder or on the desktop goes to that monitor too (`g_icon`, `fromIcon`), whichever program shows the window:
   a new one, one that an app kept loaded (`cameBack`), or one that was open and comes to the front (`iconBrings`). A jump back is undone for ten seconds, unless a mouse button or a key such as Ctrl or Windows was used.
+  Against a flash on the other monitor a window is moved before it can be seen (`launchMade`, `launchUnseen`): it is made hidden or cloaked first. One that takes its old place and shows itself
+  in one go cannot be caught from outside. A maximized one is moved without leaving that state (`moveFilling`). Folders open things when the button goes down: `pulling` tells that from a tab being pulled out.
 - Bring a minimized window back only through `activateWindow` in `launch.rs`: SW_RESTORE asked twice takes a maximized window out of that state.
   `test/states.sh` tries that with slow apps, and "show desktop" at the outermost pixel. Wine does not tell other programs whether a minimized window was maximized.
 - Without a mouse: in the settings window every control is a stop (`src/designer/stops.rs`): `clicked` makes one, `stop`, `called` and `label` name it, `together` makes a group

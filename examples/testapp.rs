@@ -1,4 +1,5 @@
-// A stand-in app for tests. testapp <title> <x> <y> [delay=ms] [jump=ms] [single] [max] [cls=Name] [w=..] [h=..] [blankicon] [goneicon] [cover] [lazy=ms] [late=ms] [stays] [hold=path] [dialog] [owned] [keeps]
+// A stand-in app for tests. testapp <title> <x> <y> [delay=ms] [jump=ms] [single] [max] [cls=Name] [w=..] [h=..] [blankicon] [goneicon] [cover] [lazy=ms] [late=ms] [stays] [hold=path] [dialog] [owned] [keeps] [hides=ms]
+//   hides: its window is there for that long before it is shown, and says in its title on which monitor it was then
 //   keeps: closing only hides its window, as apps do that stay loaded; "single" shows it again
 //   dialog: without the two boxes for its size, as a window that asks something; owned: it belongs to another window of its program that is hidden
 //   lazy: answers nothing for that long after it is minimized; late: makes itself small that long after it was taken out of the maximized state
@@ -14,7 +15,7 @@ use windows::core::{BOOL, GUID, HRESULT, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Globalization::lstrcpynW;
 use windows::Win32::Graphics::Gdi::CreateSolidBrush;
-use windows::Win32::System::{Com::*, DataExchange::COPYDATASTRUCT, LibraryLoader::GetModuleHandleW, Ole::*, SystemServices::*, Threading::Sleep};
+use windows::Win32::System::{Com::*, DataExchange::COPYDATASTRUCT, LibraryLoader::GetModuleHandleW, Ole::*, SystemInformation::GetTickCount64, SystemServices::*, Threading::Sleep};
 use windows::Win32::UI::{HiDpi::*, Input::KeyboardAndMouse::VK_LWIN, Shell::*, WindowsAndMessaging::*};
 static X: G<i32> = G::new(0);
 static Y: G<i32> = G::new(0);
@@ -80,7 +81,7 @@ unsafe fn wWinMain() -> i32 {
     for i in 4..argc { if argv[i] == "aware" { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); } }
     let title = if argc > 1 { argv[1].clone() } else { w("None") }; let mut cls = w("TestApp");
     X.set(if argc > 3 { argv[2].toi() } else { 100 }); Y.set(if argc > 3 { argv[3].toi() } else { 100 });
-    let (mut delay, mut jump, mut wide, mut ht) = (0, 0, 400, 300); let (mut single, mut mx) = (false, false); let (mut cover, mut dialog, mut owned) = (false, false, false);
+    let (mut delay, mut jump, mut wide, mut ht, mut hides) = (0, 0, 400, 300, 0); let (mut single, mut mx) = (false, false); let (mut cover, mut dialog, mut owned) = (false, false, false);
     for i in 4..argc {
         let a = &argv[i];
         if *a == "dialog" { dialog = true; }
@@ -90,6 +91,7 @@ unsafe fn wWinMain() -> i32 {
         if a.isAt(0, 5, "lazy=") { lazy.set(wtoi(&a[5..])); }
         if a.isAt(0, 5, "late=") { late.set(wtoi(&a[5..])); }
         if a.isAt(0, 5, "jump=") { jump = wtoi(&a[5..]); }
+        if a.isAt(0, 6, "hides=") { hides = wtoi(&a[6..]); }
         if a.isAt(0, 2, "w=") { wide = wtoi(&a[2..]); }
         if a.isAt(0, 2, "h=") { ht = wtoi(&a[2..]); }
         if a.isAt(0, 4, "cls=") { cls = a.substr(4); }
@@ -123,6 +125,13 @@ unsafe fn wWinMain() -> i32 {
     for i in 4..argc { if argv[i] == "tray" { SetPropW(h, &w("tray").h(), one); addTray(h); } }
     for i in 4..argc { if argv[i] == "stays" { SetWindowsHookExW(WH_CBT, Some(stays), None, windows::Win32::System::Threading::GetCurrentThreadId()); } }
     if cls == "Windows.UI.Core.CoreWindow" { SetPropW(h, &w("start").h(), one); }
+    if hides > 0 {
+        let until = GetTickCount64() + hides as u64;
+        let mut m = MSG::default();
+        while GetTickCount64() < until { while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() { DispatchMessageW(&m); } Sleep(5); }
+        let mut r = RECT::default(); GetWindowRect(h, &mut r);
+        SetWindowTextW(h, &(title.clone() + if r.left >= 1280 { " right" } else { " left" }).h());
+    }
     ShowWindow(h, if mx { SW_MAXIMIZE } else { SW_SHOW });
     let (hw, send) = (Some(WPARAM(h.0 as usize)), |b: HWND, m: u32, wp: Option<WPARAM>, l: isize| { SendMessageW(b, m, wp, Some(LPARAM(l))); });
     for i in 4..argc { if argv[i] == "badge" {   // what ITaskbarList3 does inside

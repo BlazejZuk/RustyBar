@@ -89,6 +89,16 @@ fn iconUsed(mon: HMONITOR, folder: HWND) {
     if now > g_icon.v().from + unsafe { GetDoubleClickTime() } as u64 { g_iconBefore.set(appWindowsNow()); }
     g_icon.set(Icon { mon, from: now, to: now + 10000, folder, pid: 0, until: 0 });
 }
+// Folders open things as soon as the button goes down, and an app that is loaded already shows its window before it is up again.
+static g_iconPress: G<Option<POINT>> = G::new(None); // where a folder or the desktop was pressed, None: the last press was somewhere else
+fn iconPressed(mon: HMONITOR, folder: HWND, at: POINT) { iconUsed(mon, folder); g_iconPress.set(Some(at)); }
+/// The button is down, and not just since it opened something: a window that comes now may be a tab that is being pulled out of another
+fn pulling() -> bool {
+    if !held(VK_LBUTTON) { return false; }
+    let mut p = POINT::default();
+    unsafe { let _ = GetCursorPos(&mut p); }
+    !g_iconPress.v().is_some_and(|a| (a.x - p.x).abs() <= 10 && (a.y - p.y).abs() <= 10)
+}
 fn iconLeft() { let i = g_icon.v(); g_icon.set(Icon { to: min(i.to, ticks()), ..i }); }
 /// When its program started, as ticks() would have said it then
 fn startOf(pid: u32) -> u64 {
@@ -122,7 +132,7 @@ fn iconBrings(h: HWND) {
     let m = match g_rules.v().desktop { 0 => i.mon, 1 => mainMonitor(), _ => return };
     unsafe {
         // Closed or minimized, the folder leaves the front to another window.
-        if !IsWindowVisible(i.folder).as_bool() || isCloaked(i.folder) || IsIconic(i.folder).as_bool() || held(VK_LBUTTON) { return; }
+        if !IsWindowVisible(i.folder).as_bool() || isCloaked(i.folder) || IsIconic(i.folder).as_bool() || pulling() { return; }
         let mut p = POINT::default();
         let _ = GetCursorPos(&mut p);
         if GetAncestor(WindowFromPoint(p), GA_ROOT) == h { return; }
@@ -140,7 +150,7 @@ fn fromIcon(h: HWND) -> bool {
     if i.pid != 0 && (pid == i.pid || startedBy(pid, i.pid)) { return now < i.until; }
     let born = startOf(pid);
     let started = born + 700 >= i.from && born <= i.to; // a press can be noticed half a second late
-    started || (now <= i.to && !held(VK_LBUTTON)) // with the button down it can be a tab that is pulled out of a window
+    started || (now <= i.to && !pulling())
 }
 
 // Windows that have been seen. An app's own monitor counts only for new ones: later a window
@@ -538,7 +548,7 @@ fn isDialog(h: HWND) -> bool {
 }
 /// Dialogs stay where their program puts them, except those of folder windows and of the desktop's icons
 fn dialogHome(h: HWND, a: &App) -> HMONITOR {
-    if !isExplorers(a) || held(VK_LBUTTON) { return NO_MONITOR; }
+    if !isExplorers(a) || pulling() { return NO_MONITOR; }
     if g_fromDesktop.v() && startWasOpen(ticks()) { return homeOf(h, a, false, true).0; }
     besideFolder(h, a)
 }
@@ -560,8 +570,7 @@ fn launchOf(h: HWND, a: &App, now: u64) -> Option<u32> {
 }
 /// Where a window belongs that was not started from a bar, why, and the size its app always gets
 fn homeOf(h: HWND, a: &App, isNew: bool, startOpen: bool) -> (HMONITOR, &'static str, i32) {
-    // A window that comes with the mouse button down is being pulled out of another, like a browser tab.
-    let fresh = isNew && !held(VK_LBUTTON);
+    let fresh = isNew && !pulling();
     let rule = if fresh { ruleOf(a) } else { AppRule::default() };
     let home = if fresh { ruled(a, &rule.monitor) } else { NO_MONITOR };
     if !home.0.is_null() { return (home, "always opens there", rule.place); }
@@ -582,9 +591,10 @@ fn homeOf(h: HWND, a: &App, isNew: bool, startOpen: bool) -> (HMONITOR, &'static
 fn startWasOpen(now: u64) -> bool { !g_startMon.v().0.is_null() && now < g_startUntil.v() }
 
 // Windows' own windows, such as Settings, open where they were last and are ready there a moment before they can be seen:
-// store apps are cloaked until then, those of Explorer hidden but in front already. Moved in that moment, they never show on
-// the wrong monitor. It is a matter of milliseconds, so launchOnShown looks again and does all the rest.
-static g_unseen: G<(HWND, HWINEVENTHOOK, u64)> = G::new((NO_WINDOW, HWINEVENTHOOK(std::ptr::null_mut()), 0)); // a cloaked window whose moves we hear of, and until when
+// store apps are cloaked until then, those of Explorer hidden but in front already. Most programs make their window first and show
+// it when it has its place. Moved in that moment, they never show on the wrong monitor. It is a matter of milliseconds, and some
+// take their place and show themselves in one go, so launchOnShown looks again and does all the rest.
+static g_unseen: G<(HWND, HWINEVENTHOOK, u64)> = G::new((NO_WINDOW, HWINEVENTHOOK(std::ptr::null_mut()), 0)); // a window that cannot be seen yet, whose moves we hear of, and until when
 unsafe extern "system" fn onUnseenMoved(_: HWINEVENTHOOK, _: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
     if obj == OBJID_WINDOW.0 && child == CHILDID_SELF as i32 && h == g_unseen.v().0 { launchUnseen(h); }
 }
@@ -593,7 +603,9 @@ fn unseenEnds() {
     g_unseen.set((NO_WINDOW, HWINEVENTHOOK(std::ptr::null_mut()), 0));
     if !hook.0.is_null() { unsafe { let _ = UnhookWinEvent(hook); } }
 }
-/// It says that it is shown or in front, and may still be invisible
+/// It was made just now. Most of these are menus, tooltips and helpers.
+pub fn launchMade(h: HWND) { if hasTitleBar(h) && unsafe { !IsWindowVisible(h).as_bool() && GetAncestor(h, GA_PARENT) == GetDesktopWindow() } { launchUnseen(h); } }
+/// It says that it is made, shown or in front, and may still be invisible
 pub fn launchUnseen(h: HWND) {
     let now = ticks();
     let cloaked = isCloaked(h);
@@ -614,7 +626,7 @@ pub fn launchUnseen(h: HWND) {
         None => homeOf(h, &a, true, startWasOpen(now)).0,
     };
     if m.0.is_null() { return; }
-    if cloaked && g_unseen.v().0 != h { // it gets its place only after it says that it is shown
+    if g_unseen.v().0 != h { // it gets its place only after that
         unseenEnds();
         let mut pid = 0u32;
         unsafe {
@@ -779,6 +791,7 @@ pub fn launchDesktopTick() {
     }
     let c = className(h);
     let now = ticks();
+    g_iconPress.set(None);
     let known = g_known.get().contains(&key(h)); // one that came just now was not there to be clicked
     if isFolder(h) {
         let mut r = RECT::default();
@@ -786,11 +799,11 @@ pub fn launchDesktopTick() {
         unsafe { let _ = GetWindowRect(h, &mut r); }
         // Its tabs and the buttons that close and minimize it open nothing.
         if known && p.y < r.top + 36 * dpiOf(m) as i32 / 96 { iconLeft(); }
-        else if known { iconUsed(m, h); }
+        else if known { iconPressed(m, h, p); }
     }
-    else if c == "Progman" || c == "WorkerW" { iconUsed(unsafe { MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST) }, NO_WINDOW); }
-    else if !g_icon.v().folder.0.is_null() && !hasTitleBar(h) && !c.isAt(0, 6, "Shell_") && isExplorers(&appOf(h)) { iconUsed(g_icon.v().mon, g_icon.v().folder); } // the menu of the folder
-    else if !g_icon.v().mon.0.is_null() && lower(baseName(&appOf(h).target)) == "openwith.exe" { iconUsed(g_icon.v().mon, g_icon.v().folder); } // which app shall open it
+    else if c == "Progman" || c == "WorkerW" { iconPressed(unsafe { MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST) }, NO_WINDOW, p); }
+    else if !g_icon.v().folder.0.is_null() && !hasTitleBar(h) && !c.isAt(0, 6, "Shell_") && isExplorers(&appOf(h)) { iconPressed(g_icon.v().mon, g_icon.v().folder, p); } // the menu of the folder
+    else if !g_icon.v().mon.0.is_null() && lower(baseName(&appOf(h).target)) == "openwith.exe" { iconPressed(g_icon.v().mon, g_icon.v().folder, p); } // which app shall open it
     else if known || isAppWindow(h, false) || c.isAt(0, 9, "RustyBar.") || c.isAt(0, 6, "Shell_") { iconLeft(); }
     if c == "Progman" || c == "WorkerW" {
         if !g_fromDesktop.v() || now.wrapping_sub(last.v()) > unsafe { GetDoubleClickTime() } as u64 { g_startBefore.set(appWindowsNow()); }

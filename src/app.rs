@@ -48,6 +48,7 @@ fn refreshSoon() {
 unsafe extern "system" fn onEvent(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
     if obj != OBJID_WINDOW.0 || child != CHILDID_SELF as i32 || h.0.is_null() { return; }
     if ev != EVENT_OBJECT_DESTROY && GetAncestor(h, GA_ROOT) != h { return; }
+    if ev == EVENT_OBJECT_CREATE { launchMade(h); return; }
     if ev == EVENT_OBJECT_DESTROY { launchGone(h); }
     if ev == EVENT_OBJECT_SHOW || ev == EVENT_OBJECT_UNCLOAKED { launchUnseen(h); launchOnShown(h); }
     if ev == EVENT_OBJECT_UNCLOAKED { launchStartShown(h); }
@@ -259,7 +260,7 @@ pub fn wWinMain(inst: HINSTANCE, _: PWSTR) -> i32 { // main.rs calls it
         hook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND);
         hook(EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND);
         hook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND);
-        hook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE);
+        hook(EVENT_OBJECT_CREATE, EVENT_OBJECT_HIDE);
         hook(EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE);
         hook(EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED);
         SetTimer(Some(main), T_TICK, 500, None);

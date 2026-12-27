@@ -752,6 +752,11 @@ pub fn moveUnseen(h: HWND, to: HMONITOR) -> bool {
 }
 /// It stays maximized all the way, and gets a place on that monitor for when it no longer is
 fn moveMaximized(h: HWND, a: &MONITORINFO, b: &MONITORINFO, dpiFrom: u32, dpiTo: u32) -> bool {
+    let w = b.rcWork;
+    // First over there: a place on a monitor with other scaling than the one it is on would be scaled once more.
+    unsafe { SetWindowPos(h, None, w.left, w.top, w.right - w.left, w.bottom - w.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS).is_ok() && restoresThere(h, a, b, dpiFrom, dpiTo, WPF_ASYNCWINDOWPLACEMENT) }
+}
+fn restoresThere(h: HWND, a: &MONITORINFO, b: &MONITORINFO, dpiFrom: u32, dpiTo: u32, flags: WINDOWPLACEMENT_FLAGS) -> bool {
     let mut wp = placement();
     let inset = |m: &MONITORINFO| (m.rcWork.left - m.rcMonitor.left, m.rcWork.top - m.rcMonitor.top); // that place is counted from the work area
     unsafe {
@@ -762,10 +767,22 @@ fn moveMaximized(h: HWND, a: &MONITORINFO, b: &MONITORINFO, dpiFrom: u32, dpiTo:
         let (x, y) = inset(b);
         wp.rcNormalPosition = rc(n.left - x, n.top - y, n.right - x, n.bottom - y);
         wp.showCmd = SW_SHOWMAXIMIZED.0 as u32;
-        wp.flags = WPF_ASYNCWINDOWPLACEMENT;
-        let w = b.rcWork;
-        // First over there: a place on a monitor with other scaling than the one it is on would be scaled once more.
-        SetWindowPos(h, None, w.left, w.top, w.right - w.left, w.bottom - w.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS).is_ok() && SetWindowPlacement(h, &wp).is_ok()
+        wp.flags = flags;
+        SetWindowPlacement(h, &wp).is_ok()
+    }
+}
+/// The same for one that can be seen: small in between, it would blink. False: it did not work out, or it is one that Windows stretches.
+fn moveFilling(h: HWND, a: &MONITORINFO, b: &MONITORINFO, dpiFrom: u32, dpiTo: u32) -> bool {
+    unsafe {
+        let (mut r, w) = (RECT::default(), b.rcWork);
+        if !IsZoomed(h).as_bool() || isStretched(h) || GetWindowRect(h, &mut r).is_err() { return false; }
+        let over = |v: i32| v.clamp(0, 32) * dpiTo as i32 / dpiFrom as i32; // its frame lies outside the monitor
+        let n = rc(w.left - over(a.rcWork.left - r.left), w.top - over(a.rcWork.top - r.top), w.right + over(r.right - a.rcWork.right), w.bottom + over(r.bottom - a.rcWork.bottom));
+        if !putAcross(h, &n, &w, false, SET_WINDOW_POS_FLAGS(0)) { return false; }
+        restoresThere(h, a, b, dpiFrom, dpiTo, WINDOWPLACEMENT_FLAGS(0)); // what came of it counts: Wine calls it failed when it was not
+        let mut wp = placement();
+        IsZoomed(h).as_bool() && putWindow(h, &n, SET_WINDOW_POS_FLAGS(0)) && GetWindowRect(h, &mut r).is_ok() && r.left <= w.left && r.top <= w.top && r.right >= w.right && r.bottom >= w.bottom &&
+            GetWindowPlacement(h, &mut wp).is_ok() && MonitorFromRect(&wp.rcNormalPosition, MONITOR_DEFAULTTONEAREST) == MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST)
     }
 }
 /// Waits for the program of that window, so one that does not answer stays where it is.
@@ -780,6 +797,7 @@ pub fn moveToMonitor(h: HWND, to: HMONITOR) -> bool {
         let _ = GetWindowPlacement(h, &mut wp);
         let (maximized, minimized) = (wp.showCmd == SW_SHOWMAXIMIZED.0 as u32, wp.showCmd == SW_SHOWMINIMIZED.0 as u32);
         let maxed = maximized || (minimized && wp.flags.0 & WPF_RESTORETOMAXIMIZED.0 != 0);
+        if maximized && moveFilling(h, &a, &b, dpiOf(from), dpiOf(to)) { logf!("move {} to other monitor: ok, maximized all the way", baseName(&appOf(h).target)); return true; }
         if maximized || minimized { let _ = ShowWindow(h, SW_SHOWNOACTIVATE); }
         if maxed && IsZoomed(h).as_bool() { let _ = ShowWindow(h, SW_RESTORE); }
         let mut r = RECT::default();

@@ -37,5 +37,11 @@ app 'C:\t\explorer.exe' Second 100 400 cls=CabinetWClass; p click 300 550; playe
 player; folder Folder 1500; p click 1700 250; p post CabinetWClass 16 0 0 >/dev/null; sleep .5; key search --name '^Player$' windowactivate --sync; check "but not when the folder was closed" "$(at Player)" 0; shut
 folder Folder 1500; p click 1700 250; S=6.5 app 'C:\t\left.exe' Late 100 100 jump=4000; check "one that goes back after four seconds comes here again" "$(at Late)" 1280; shut
 folder Folder 1500; p click 1700 250; S=4.5 app 'C:\t\left.exe' Moved 100 100; xdotool keydown ctrl; sleep .4; xdotool keyup ctrl; key search --name '^Moved$' windowmove 200 200; sleep 1; check "one that the person moved stays there" "$(at Moved)" 0; shut
+# without a flash: moved before it is shown, and while the button that opened it is still down
+folder Folder 1500; p click 1700 250; app 'C:\t\left.exe' Mine 100 100 hides=300; check "a window that is made first and shown later is never seen on the other monitor" "$(at 'Mine right')" 1280; shut
+app 'C:\t\left.exe' Mine 100 100 hides=300; check "but one that nobody opened from a folder stays" "$(at 'Mine left')" 0; shut
+folder Folder 1500; xdotool mousemove 1700 250 mousedown 1; app 'C:\t\left.exe' Mine 100 100; check "one that comes before the button is up" "$(at Mine)" 1280; xdotool mouseup 1; shut
+player keeps; p post TestApp 16 0 0 >/dev/null; sleep .5; folder Folder 1500; xdotool mousemove 1700 250 mousedown 1; sleep .4; xdotool mousemove 1800 350; player; check "but not when something is dragged" "$(at Player)" 0; xdotool mouseup 1; w taskkill /f /im left.exe >/dev/null; shut
+folder Folder 1500; p click 1700 250; app 'C:\t\left.exe' Mine 100 100 max; check "a maximized one comes here maximized" "$(p list | grep -a '|Mine|' | cut -d'|' -f4 | sed 's/ fg//' | tr -d '\r') $(at Mine)" "max 1280"; shut
 echo "desktop=2" > "$CFG/rules.txt"; bar; folder Folder 1500; p click 1700 250; app 'C:\t\left.exe' Mine 100 100; check "and where the app likes if that is the rule" "$(at Mine)" 0; shut
 settings; finish
