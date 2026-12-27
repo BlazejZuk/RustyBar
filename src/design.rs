@@ -220,7 +220,7 @@ static kFields: &[Field] = &[
     ONE!(volumeStep, 3, "Mouse and clicks", "Volume per step of the wheel", "2%|4%|10%", None),
     YES!(desktopOne, "Mouse and clicks", "Show desktop clears only its own monitor", None),
     ONE!(startOn, 3, "Mouse and clicks", "The Windows key opens Start", "Where the window in use is|Where the mouse is|On the main monitor", None),
-    YES!(bring, "Mouse and clicks", "Open files from the desktop on its monitor", None),
+    YES!(bring, "Mouse and clicks", "Open files on the monitor you open them from", None),
     YES!(comeback, "Mouse and clicks", "Windows return with this monitor", None),
 
     TXT!(FontName, font, "Text and colours", "Font", None),

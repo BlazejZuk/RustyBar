@@ -1,7 +1,7 @@
 #!/bin/bash
-# What a folder window opens, such as the window for extracting a zip, belongs on the monitor of that folder. Stand-ins have the names and classes of Explorer's.
+# What a folder window opens, or a program started from it, such as the window for extracting a zip, belongs on the monitor of that folder. Stand-ins have the names and classes of Explorer's.
 cd "$(dirname "$0")/.."; . test/env.sh; . test/helpers.sh
-for e in explorer rundll32; do cp test/testapp.exe $PFX/drive_c/t/$e.exe; done
+for e in explorer rundll32 cmd; do cp test/testapp.exe $PFX/drive_c/t/$e.exe; done
 settings() { rm -f "$CFG/design.txt" "$CFG/monitors.txt" "$CFG/rules.txt" "$CFG/last.txt"; { printf '%s\n' "labels=0" "seen=1"; for n in 0 1; do monitor $n; done; } > "$CFG/settings.txt"; }
 app() { (w "$@" >/dev/null &); sleep ${S:-1.7}; }
 at() { p list | grep -a "|$1|" | sed 's/.*mon@//' | tr -d '\r'; }
@@ -20,4 +20,22 @@ folder Folder 1500; app 'C:\t\left.exe' Mine 100 100; wizard; check "with anothe
 folder Folder 1500; folder Other 100; check "folders that Explorer brings back stay in their places" "$(at Folder) $(at Other)" "1280 0"; shut
 sleep 9; folder Folder 1500; sleep 9; folder Other 100; check "a folder that a folder opens later comes to it" "$(at Other)" 1280; shut
 echo "other=3" > "$CFG/rules.txt"; bar; folder Folder 100; p list | grep -aq Folder; wizard; check "a rule of the person comes first" "$(at Extract)" 0; shut
+# what is started from a folder by mouse or keyboard, whichever program shows the window
+settings; bar; app 'C:\t\left.exe' Before 100 500; folder Folder 1500
+p click 1700 250; app 'C:\t\left.exe' Mine 100 100; check "a program started from a folder opens on its monitor" "$(at Mine)" 1280
+app 'C:\t\solo.exe' Later 100 100; check "but only that one" "$(at Later)" 0; check "and what was open stays" "$(at Before)" 0; shut
+folder Folder 1500; p click 1700 250; app 'C:\t\cmd.exe' Console 100 100; app 'C:\t\left.exe' Mine 100 200; check "the window of a .bat file and what it starts" "$(at Console) $(at Mine)" "1280 1280"; shut
+folder Folder 1500; p click 1700 250; S=9.5 app 'C:\t\left.exe' Mine 100 100 delay=7500; check "a program that needs long for its window" "$(at Mine)" 1280; shut
+folder Folder 1500; p click 1700 250; app 'C:\t\explorer.exe' Menu 1400 420 cls=Menu w=1000 h=100; sleep 6; p click 1500 450; app 'C:\t\left.exe' Mine 100 100; check "from the menu of a folder, which was open for a while" "$(at Mine)" 1280; p post Menu 16 0 0 >/dev/null; shut
+folder Folder 1500; key search --name '^Folder$' key Return; app 'C:\t\left.exe' Mine 100 100; check "with the Enter key" "$(at Mine)" 1280; shut
+folder Folder 1500; app 'C:\t\solo.exe' Other 100 400; p click 1700 250; p click 300 550; app 'C:\t\left.exe' Mine 100 100; check "not after a click in another window" "$(at Mine)" 0; shut
+# an app that is there already: one that stayed loaded and shows its window again, one that is open, and one that goes back late
+player() { app 'C:\t\left.exe' Player 100 100 single "$@"; }
+player keeps; p post TestApp 16 0 0 >/dev/null; sleep .5; folder Folder 1500; p click 1700 250; player; check "an app that stayed loaded shows its window here" "$(at Player)" 1280; w taskkill /f /im left.exe >/dev/null; shut
+player; folder Folder 1500; p click 1700 250; player; check "an app that is open comes along" "$(at Player)" 1280
+app 'C:\t\explorer.exe' Second 100 400 cls=CabinetWClass; p click 300 550; player; check "and to the next folder as well" "$(at Player)" 0; shut; shut
+player; folder Folder 1500; p click 1700 250; p post CabinetWClass 16 0 0 >/dev/null; sleep .5; key search --name '^Player$' windowactivate --sync; check "but not when the folder was closed" "$(at Player)" 0; shut
+folder Folder 1500; p click 1700 250; S=6.5 app 'C:\t\left.exe' Late 100 100 jump=4000; check "one that goes back after four seconds comes here again" "$(at Late)" 1280; shut
+folder Folder 1500; p click 1700 250; S=4.5 app 'C:\t\left.exe' Moved 100 100; xdotool keydown ctrl; sleep .4; xdotool keyup ctrl; key search --name '^Moved$' windowmove 200 200; sleep 1; check "one that the person moved stays there" "$(at Moved)" 0; shut
+echo "desktop=2" > "$CFG/rules.txt"; bar; folder Folder 1500; p click 1700 250; app 'C:\t\left.exe' Mine 100 100; check "and where the app likes if that is the rule" "$(at Mine)" 0; shut
 settings; finish

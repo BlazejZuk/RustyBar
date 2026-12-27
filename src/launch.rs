@@ -9,12 +9,12 @@ use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_
 use windows::Win32::Storage::FileSystem::{CreateFileW, DeleteFileW, GetFileSize, MoveFileExW, ReadFile, WriteFile, CREATE_ALWAYS, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_MODE, FILE_SHARE_READ, MOVEFILE_REPLACE_EXISTING, OPEN_EXISTING};
 use windows::Win32::System::Com::{CoAllowSetForegroundWindow, CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
 use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
-use windows::Win32::System::SystemInformation::GetTickCount64;
-use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentProcessId, GetCurrentThreadId, GetProcessId, WaitForSingleObject};
+use windows::Win32::System::SystemInformation::{GetSystemTimeAsFileTime, GetTickCount64};
+use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentProcessId, GetCurrentThreadId, GetProcessId, GetProcessTimes, OpenProcess, WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Controls::LVM_GETSELECTEDCOUNT;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetDoubleClickTime, SendInput, INPUT, INPUT_KEYBOARD, INPUT_MOUSE, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_ESCAPE, VK_LBUTTON, VK_LWIN, VK_MENU, VK_RBUTTON, VK_RWIN};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetDoubleClickTime, SendInput, INPUT, INPUT_KEYBOARD, INPUT_MOUSE, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_LBUTTON, VK_LWIN, VK_MBUTTON, VK_MENU, VK_RBUTTON, VK_RETURN, VK_RWIN, VK_SHIFT, VK_XBUTTON1, VK_XBUTTON2};
 use windows::Win32::UI::Shell::{ApplicationActivationManager, IApplicationActivationManager, IShellItem, IShellItemArray, SHCreateItemFromParsingName, SHCreateShellItemArrayFromShellItem, FOLDERID_LocalAppData, SEE_MASK_HMONITOR, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
 
 const NO_WINDOW: HWND = HWND(std::ptr::null_mut());
@@ -65,8 +65,9 @@ impl Patience {
 }
 
 #[derive(Clone, Copy)]
-struct Hold { mon: HMONITOR, until: u64, how: i32, again: i32, at: u64, most: i32, patience: Patience } // how: as in place(); its size is checked again a few times. most: how often it may be maximized again, 0 if it was not
+struct Hold { mon: HMONITOR, until: u64, how: i32, again: i32, at: u64, most: i32, patience: Patience, late: u64 } // how: as in place(); its size is checked again a few times. most: how often it may be maximized again, 0 if it was not. late: how much longer a jump back is undone, unless the person moved it
 static g_pressed: G<u64> = G::new(0); // when a mouse button or the Windows key was last seen down
+static g_hand: G<u64> = G::new(0); // when a mouse button or one of Ctrl, Shift, Alt and Windows was last seen down: a window can be moved with them
 static g_holds: G<BTreeMap<usize, Hold>> = G::new(BTreeMap::new()); // windows to keep in place while they finish starting
 
 // After the Start menu was used on a monitor, the next new window belongs there.
@@ -76,6 +77,71 @@ static g_startBefore: G<BTreeSet<usize>> = G::new(BTreeSet::new());
 static g_startIgnored: G<u64> = G::new(0);     // Windows can still report Start after we closed it: not a new use of it
 static g_fromDesktop: G<bool> = G::new(false); // it was the desktop, not Start
 static g_desktop: G<HWND> = G::new(NO_WINDOW);
+
+// After a click or Enter in a folder window or on the desktop, the next new window belongs on that monitor. It can take a few seconds,
+// or longer if its program started in that time. The window of a .bat file does not count: what that starts is still to come.
+#[derive(Clone, Copy)]
+struct Icon { mon: HMONITOR, from: u64, to: u64, folder: HWND, pid: u32, until: u64 } // folder: null for the desktop; pid: the program that showed its first window, and until when more of them count
+static g_icon: G<Icon> = G::new(Icon { mon: NO_MONITOR, from: 0, to: 0, folder: NO_WINDOW, pid: 0, until: 0 });
+static g_iconBefore: G<BTreeSet<usize>> = G::new(BTreeSet::new()); // the windows that could be seen then
+fn iconUsed(mon: HMONITOR, folder: HWND) {
+    let now = ticks();
+    if now > g_icon.v().from + unsafe { GetDoubleClickTime() } as u64 { g_iconBefore.set(appWindowsNow()); }
+    g_icon.set(Icon { mon, from: now, to: now + 10000, folder, pid: 0, until: 0 });
+}
+fn iconLeft() { let i = g_icon.v(); g_icon.set(Icon { to: min(i.to, ticks()), ..i }); }
+/// When its program started, as ticks() would have said it then
+fn startOf(pid: u32) -> u64 {
+    unsafe {
+        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return 0 };
+        let (mut t, mut x) = (FILETIME::default(), [FILETIME::default(); 3]);
+        let [a, b, c] = &mut x;
+        let ok = GetProcessTimes(p, &mut t, a, b, c).is_ok();
+        let _ = CloseHandle(p);
+        let ms = |t: FILETIME| ((t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64) / 10000;
+        if ok { ticks().saturating_sub(ms(GetSystemTimeAsFileTime()).saturating_sub(ms(t))) } else { 0 }
+    }
+}
+/// Such a window is here: only what follows from the same program, as after a splash screen, still belongs to it
+fn iconOpened(h: HWND, a: &App) {
+    if let Some(o) = g_holds.get().get_mut(&key(h)) { o.late = 7500; }
+    let e = lower(baseName(&a.target));
+    if !hasTitleBar(h) || unsafe { GetWindowTextLengthW(h) } == 0 || ["openwith.exe", "cmd.exe", "conhost.exe", "openconsole.exe", "windowsterminal.exe", "powershell.exe", "pwsh.exe"].iter().any(|c| e == *c) { return; }
+    let (now, i) = (ticks(), g_icon.v());
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)); }
+    if i.pid == 0 { g_icon.set(Icon { to: min(i.to, now), pid, until: now + 6000, ..i }); }
+}
+/// Many apps stay loaded when their window is closed and show the same one again. It was not there when the icon was used, so it counts as new.
+fn cameBack(h: HWND) -> bool { ticks() <= g_icon.v().to && g_known.get().contains(&key(h)) && !g_iconBefore.get().contains(&key(h)) }
+/// Others show what was opened in a window that is there already: it comes to the front, and the person did not go to it
+fn iconBrings(h: HWND) {
+    let i = g_icon.v();
+    if h == i.folder || i.folder.0.is_null() || i.mon.0.is_null() || ticks() > i.to || !g_iconBefore.get().contains(&key(h)) || !isAppWindow(h, false) || monitorOf(h) == i.mon { return; }
+    if g_holds.get().get(&key(h)).is_some_and(|o| o.until >= i.from + holdsFor()) { return; } // it got its place since then
+    let m = match g_rules.v().desktop { 0 => i.mon, 1 => mainMonitor(), _ => return };
+    unsafe {
+        // Closed or minimized, the folder leaves the front to another window.
+        if !IsWindowVisible(i.folder).as_bool() || isCloaked(i.folder) || IsIconic(i.folder).as_bool() || held(VK_LBUTTON) { return; }
+        let mut p = POINT::default();
+        let _ = GetCursorPos(&mut p);
+        if GetAncestor(WindowFromPoint(p), GA_ROOT) == h { return; }
+    }
+    if !idOf(i.mon).is_some_and(|id| g_designs.get().of(&id).bring != 0) { return; }
+    place(h, m, "shows something from a folder", -1);
+    iconOpened(h, &appOf(h));
+}
+/// Whether a new window was opened from there
+fn fromIcon(h: HWND) -> bool {
+    let (now, i) = (ticks(), g_icon.v());
+    if i.mon.0.is_null() || now > i.from + 60000 { return false; }
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)); }
+    if i.pid != 0 && (pid == i.pid || startedBy(pid, i.pid)) { return now < i.until; }
+    let born = startOf(pid);
+    let started = born + 700 >= i.from && born <= i.to; // a press can be noticed half a second late
+    started || (now <= i.to && !held(VK_LBUTTON)) // with the button down it can be a tab that is pulled out of a window
+}
 
 // Windows that have been seen. An app's own monitor counts only for new ones: later a window
 // is where the person put it, also after it was hidden or on another virtual desktop.
@@ -378,7 +444,8 @@ fn place(h: HWND, mut mon: HMONITOR, why: &str, mut how: i32) {
     if mon.0.is_null() && how == 0 { return; }
     if how == 0 && g_rules.v().size != 0 { how = g_rules.v().size; } // both begin with the middle and the whole monitor
     how = max(how, 0);
-    logf!("place {} ({})", baseName(&appOf(h).target), why);
+    if mon.0.is_null() { logf!("place {} ({})", baseName(&appOf(h).target), why); }
+    else { logf!("place {} on the {} ({}{})", baseName(&appOf(h).target), monitorLabel(mon, true), why, if monitorOf(h) == mon { ", is there" } else { "" }); }
     // A window without a title bar that fills its monitor is most likely a game. Leave it.
     let mut mi = MONITORINFO::default();
     let mut r = RECT::default();
@@ -396,7 +463,7 @@ fn place(h: HWND, mut mon: HMONITOR, why: &str, mut how: i32) {
     if !patience.waits() { sized(h, mon, how); }
     let now = ticks();
     let insist = g_rules.v().insist;
-    if insist != 2 || patience.waits() { g_holds.get().insert(key(h), Hold { mon, patience, until: now + holdsFor(), how, again: if how != 0 { 4 } else { 0 }, at: now + 150, most: if most { 3 } else { 0 } }); }
+    if insist != 2 || patience.waits() { g_holds.get().insert(key(h), Hold { mon, patience, until: now + holdsFor(), how, again: if how != 0 { 4 } else { 0 }, at: now + 150, most: if most { 3 } else { 0 }, late: 0 }); }
 }
 
 // The monitor that a rule means, for a window of this app. Null: none, or it is not there now.
@@ -504,6 +571,10 @@ fn homeOf(h: HWND, a: &App, isNew: bool, startOpen: bool) -> (HMONITOR, &'static
         let m = match how { 0 => g_startMon.v(), 1 => withMouse(), 2 => mainMonitor(), _ => NO_MONITOR };
         return (m, if g_fromDesktop.v() { "opened from the desktop" } else { "started from Start" }, rule.place);
     }
+    if (isNew || cameBack(h)) && fromIcon(h) {
+        let m = match g_rules.v().desktop { 0 => g_icon.v().mon, 1 => mainMonitor(), _ => NO_MONITOR };
+        return (m, if !g_icon.v().folder.0.is_null() { "opened from a folder" } else { "opened from the desktop" }, ruleOf(a).place);
+    }
     if !fresh { return (NO_MONITOR, "", rule.place); }
     let m = byItself(a, h);
     (m, if !m.0.is_null() { "opened by itself" } else { "has a place of its own" }, rule.place)
@@ -531,9 +602,10 @@ pub fn launchUnseen(h: HWND) {
         // Without a title bar it may be a game, or the helper of a program that has only a tray icon.
         if !hasTitleBar(h) { return; }
     }
-    if !g_knowing.v() || g_known.get().contains(&key(h)) || g_holds.get().contains_key(&key(h)) { return; }
+    if !g_knowing.v() || (!cameBack(h) && (g_known.get().contains(&key(h)) || g_holds.get().contains_key(&key(h)))) { return; }
     let dialog = !wouldBeAppWindow(h, false);
     if dialog && !isDialog(h) { return; }
+    lookAgain(h);
     let a = appOf(h);
     let started = if dialog { None } else { launchOf(h, &a, now) };
     let m = match started {
@@ -556,11 +628,14 @@ pub fn launchUnseen(h: HWND) {
 
 pub fn launchOnShown(h: HWND) {
     let now = ticks();
-    let startOpen = startWasOpen(now);
-    if g_holds.get().contains_key(&key(h)) { return; }
+    if g_holds.get().contains_key(&key(h)) && !cameBack(h) { return; }
     if !isAppWindow(h, false) { dialogShown(h); return; }
+    if !g_known.get().contains(&key(h)) { lookAgain(h); }
+    let back = cameBack(h);
+    g_iconBefore.get().insert(key(h));
+    let startOpen = startWasOpen(now);
     let isNew = g_known.get().insert(key(h)) && g_knowing.v();
-    if g_launches.get().is_empty() && !startOpen && !isNew { return; }
+    if g_launches.get().is_empty() && !startOpen && !isNew && !back { return; }
     let a = appOf(h);
     if let Some(id) = launchOf(h, &a, now) {
         let mut pid = 0u32;
@@ -580,11 +655,14 @@ pub fn launchOnShown(h: HWND) {
         if !fg.0.is_null() && fg != h && (fg == front || isStartHost(fg)) && isAppWindow(h, true) { activateWindow(h); }
         return;
     }
-    let (m, why, size) = homeOf(h, &a, isNew, startOpen);
+    let opened = (isNew || back) && fromIcon(h);
+    let (m, why, size) = homeOf(h, &a, isNew || back, startOpen);
     if startOpen && !g_startBefore.get().contains(&key(h)) { g_startMon.set(NO_MONITOR); }
     if isNew && isFolder(h) { g_folderAt.set(now); }
     else if isNew && isExplorers(&a) { logf!("{} shows a window, {}", baseName(&a.target), className(h)); }
     if !m.0.is_null() || size != 0 { place(h, m, why, size); }
+    else if isNew { logf!("{} stays on the {}", baseName(&a.target), monitorLabel(monitorOf(h), true)); }
+    if opened { iconOpened(h, &a); }
 }
 
 // A file on the desktop can open in a window that is already there, such as a PDF in the browser.
@@ -611,6 +689,7 @@ fn frontIs(h: HWND) { if h != g_fronts.v()[0] && isAppWindow(h, false) { let mut
 pub fn launchOnForeground(h: HWND) {
     let now = ticks();
     frontIs(h);
+    iconBrings(h);
     if isStartHost(h) {
         if now < g_startIgnored.v() { return; }
         g_startMon.set(unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) });
@@ -648,7 +727,13 @@ pub fn launchStartClosed() {
     g_startIgnored.set(ticks() + 1500);
 }
 
-// Apps opened from an icon or the menu of the desktop belong to that monitor too. There is no
+/// A quick program can show its window before the next look at the mouse
+fn lookAgain(new: HWND) {
+    launchDesktopTick();
+    g_startBefore.get().remove(&key(new));
+    g_iconBefore.get().remove(&key(new));
+}
+// Apps opened from an icon or the menu of the desktop, or from a folder, belong to that monitor too. There is no
 // event for a click there, so this looks at the mouse buttons and at what is under the pointer.
 pub fn launchDesktopTick() {
     static was: G<bool> = G::new(false);
@@ -658,6 +743,15 @@ pub fn launchDesktopTick() {
     let down = (left | right) & 0x8000 != 0;
     let press = !was.v() && (down || (left | right) & 1 != 0);
     was.set(down);
+    static entered: G<bool> = G::new(false);
+    let enter = unsafe { GetAsyncKeyState(VK_RETURN.0 as i32) } as u16;
+    if enter != 0 && !entered.v() {
+        let f = unsafe { GetForegroundWindow() };
+        if isFolder(f) { iconUsed(monitorOf(f), f); }
+    }
+    entered.set(enter & 0x8000 != 0);
+    if [VK_MENU, VK_LWIN, VK_RWIN].into_iter().any(held) { iconLeft(); } // to another window by keyboard
+    if down || press || [VK_MENU, VK_LWIN, VK_RWIN, VK_CONTROL, VK_SHIFT, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2].into_iter().any(held) { g_hand.set(ticks()); }
     if press || down || held(VK_LWIN) || held(VK_RWIN) { g_pressed.set(ticks()); }
     if g_startMon.v().0.is_null() { g_fromDesktop.set(false); }
     if g_fromDesktop.v() { // going to another window by keyboard
@@ -667,6 +761,7 @@ pub fn launchDesktopTick() {
     let fg = unsafe { GetForegroundWindow() };
     let other = fg != front.v();
     front.set(fg);
+    if !press { iconBrings(fg); }
     if !press {
         if !other || !openedFromDesktop(fg) { return; }
         let m = if g_rules.v().desktop == 1 { mainMonitor() } else { g_startMon.v() };
@@ -684,6 +779,19 @@ pub fn launchDesktopTick() {
     }
     let c = className(h);
     let now = ticks();
+    let known = g_known.get().contains(&key(h)); // one that came just now was not there to be clicked
+    if isFolder(h) {
+        let mut r = RECT::default();
+        let m = monitorOf(h);
+        unsafe { let _ = GetWindowRect(h, &mut r); }
+        // Its tabs and the buttons that close and minimize it open nothing.
+        if known && p.y < r.top + 36 * dpiOf(m) as i32 / 96 { iconLeft(); }
+        else if known { iconUsed(m, h); }
+    }
+    else if c == "Progman" || c == "WorkerW" { iconUsed(unsafe { MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST) }, NO_WINDOW); }
+    else if !g_icon.v().folder.0.is_null() && !hasTitleBar(h) && !c.isAt(0, 6, "Shell_") && isExplorers(&appOf(h)) { iconUsed(g_icon.v().mon, g_icon.v().folder); } // the menu of the folder
+    else if !g_icon.v().mon.0.is_null() && lower(baseName(&appOf(h).target)) == "openwith.exe" { iconUsed(g_icon.v().mon, g_icon.v().folder); } // which app shall open it
+    else if known || isAppWindow(h, false) || c.isAt(0, 9, "RustyBar.") || c.isAt(0, 6, "Shell_") { iconLeft(); }
     if c == "Progman" || c == "WorkerW" {
         if !g_fromDesktop.v() || now.wrapping_sub(last.v()) > unsafe { GetDoubleClickTime() } as u64 { g_startBefore.set(appWindowsNow()); }
         g_desktop.set(h);
@@ -749,8 +857,16 @@ pub fn launchTick() {
         let h = windowOf(k);
         unsafe {
             let away = !mouse && IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() && MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) != o.mon;
-            let ends = if o.patience.waits() { o.patience.over(now) } else { now > o.until };
+            let ends = if o.patience.waits() { o.patience.over(now) } else { now > o.until + o.late };
             if ends || !IsWindow(Some(h)).as_bool() { g_holds.get().remove(&k); }
+            else if !o.patience.waits() && now > o.until { // some go back only when they have loaded what they show
+                let game = !hasTitleBar(h) && fills(h);
+                if away && (game || now < g_hand.v() + 1000) { g_holds.get().remove(&k); }
+                else if away && !heldUp(k, h, o, true, now) {
+                    logf!("{} went back by itself", baseName(&appOf(h).target));
+                    moveToMonitor(h, o.mon);
+                }
+            }
             else if heldUp(k, h, o, away || (!mouse && o.again > 0 && now >= o.at), now) {}
             else if g_rules.v().insist == 2 { // moved once and then left alone
                 g_holds.get().remove(&k);
