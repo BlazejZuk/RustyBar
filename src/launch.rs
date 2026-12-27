@@ -433,7 +433,54 @@ fn byItself(a: &App, h: HWND) -> HMONITOR { // a window that nobody opened from 
         5 => return ruled(a, &w("last")),
         _ => {}
     }
-    NO_MONITOR
+    besideFolder(h, a)
+}
+
+// What a folder window opens, such as the window that asks where to extract a zip, the properties of a file or a copy in
+// progress. Windows puts these on the main monitor or where the last one was; they belong beside their folder.
+static g_folderAt: G<u64> = G::new(0); // when the last new folder window came
+fn isFolder(h: HWND) -> bool { let c = className(h); c == "CabinetWClass" || c == "ExploreWClass" }
+fn isExplorers(a: &App) -> bool { // Explorer has some of its windows shown by these two
+    let e = lower(baseName(&a.target));
+    e == "explorer.exe" || e == "rundll32.exe" || e == "dllhost.exe"
+}
+fn hasTitleBar(h: HWND) -> bool { unsafe { GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_CAPTION.0 == WS_CAPTION.0 } }
+fn besideFolder(h: HWND, a: &App) -> HMONITOR {
+    if !isExplorers(a) { return NO_MONITOR; }
+    unsafe {
+        let owner = GetAncestor(h, GA_ROOTOWNER);
+        let from = if owner != h && IsWindowVisible(owner).as_bool() { Some(owner) }
+            else { // Alt+Tab, the task view and the like are Explorer's too, without a title bar
+                g_fronts.v().into_iter().find(|&f| !f.0.is_null() && f != h && IsWindow(Some(f)).as_bool() && IsWindowVisible(f).as_bool() && (hasTitleBar(f) || !isExplorers(&appOf(f))))
+            };
+        let Some(f) = from else { return NO_MONITOR };
+        let front = className(GetForegroundWindow());
+        if owner == h && (front == "Progman" || front == "WorkerW") { return NO_MONITOR; } // the desktop is in use, not a folder
+        if IsIconic(f).as_bool() || !isExplorers(&appOf(f)) { return NO_MONITOR; }
+        // Several folders one after the other: Explorer brings back those that were open when Windows ended, each to its place.
+        if isFolder(h) && isFolder(f) && ticks() < g_folderAt.v() + 10000 { return NO_MONITOR; }
+        MonitorFromWindow(f, MONITOR_DEFAULTTONEAREST)
+    }
+}
+/// A window with a title bar that has no button of its own, because it belongs to another window
+fn isDialog(h: HWND) -> bool {
+    unsafe {
+        !GetWindow(h, GW_OWNER).unwrap_or_default().0.is_null() && hasTitleBar(h) &&
+            GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) == 0
+    }
+}
+/// Dialogs stay where their program puts them, except those of folder windows and of the desktop's icons
+fn dialogHome(h: HWND, a: &App) -> HMONITOR {
+    if !isExplorers(a) || held(VK_LBUTTON) { return NO_MONITOR; }
+    if g_fromDesktop.v() && startWasOpen(ticks()) { return homeOf(h, a, false, true).0; }
+    besideFolder(h, a)
+}
+fn dialogShown(h: HWND) {
+    if !unsafe { IsWindowVisible(h) }.as_bool() || isCloaked(h) || !isDialog(h) || !g_known.get().insert(key(h)) || !g_knowing.v() { return; }
+    let a = appOf(h);
+    let m = dialogHome(h, &a);
+    if isExplorers(&a) { logf!("{} shows a dialog, {}", baseName(&a.target), className(h)); }
+    if !m.0.is_null() && monitorOf(h) != m { place(h, m, "opened from a folder", -1); }
 }
 
 /// Which of the started apps this window belongs to
@@ -482,12 +529,15 @@ pub fn launchUnseen(h: HWND) {
     unsafe {
         if !cloaked && IsWindowVisible(h).as_bool() { if g_unseen.v().0 == h { unseenEnds(); } return; }
         // Without a title bar it may be a game, or the helper of a program that has only a tray icon.
-        if GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_CAPTION.0 != WS_CAPTION.0 { return; }
+        if !hasTitleBar(h) { return; }
     }
-    if !g_knowing.v() || g_known.get().contains(&key(h)) || g_holds.get().contains_key(&key(h)) || !wouldBeAppWindow(h, false) { return; }
+    if !g_knowing.v() || g_known.get().contains(&key(h)) || g_holds.get().contains_key(&key(h)) { return; }
+    let dialog = !wouldBeAppWindow(h, false);
+    if dialog && !isDialog(h) { return; }
     let a = appOf(h);
-    let started = launchOf(h, &a, now);
+    let started = if dialog { None } else { launchOf(h, &a, now) };
     let m = match started {
+        None if dialog => dialogHome(h, &a),
         Some(id) => g_launches.get().iter().find(|l| l.id == id).map_or(NO_MONITOR, |l| l.mon),
         None => homeOf(h, &a, true, startWasOpen(now)).0,
     };
@@ -507,7 +557,8 @@ pub fn launchUnseen(h: HWND) {
 pub fn launchOnShown(h: HWND) {
     let now = ticks();
     let startOpen = startWasOpen(now);
-    if g_holds.get().contains_key(&key(h)) || !isAppWindow(h, false) { return; }
+    if g_holds.get().contains_key(&key(h)) { return; }
+    if !isAppWindow(h, false) { dialogShown(h); return; }
     let isNew = g_known.get().insert(key(h)) && g_knowing.v();
     if g_launches.get().is_empty() && !startOpen && !isNew { return; }
     let a = appOf(h);
@@ -531,6 +582,8 @@ pub fn launchOnShown(h: HWND) {
     }
     let (m, why, size) = homeOf(h, &a, isNew, startOpen);
     if startOpen && !g_startBefore.get().contains(&key(h)) { g_startMon.set(NO_MONITOR); }
+    if isNew && isFolder(h) { g_folderAt.set(now); }
+    else if isNew && isExplorers(&a) { logf!("{} shows a window, {}", baseName(&a.target), className(h)); }
     if !m.0.is_null() || size != 0 { place(h, m, why, size); }
 }
 
@@ -554,9 +607,10 @@ fn openedFromDesktop(h: HWND) -> bool {
     }
 }
 
+fn frontIs(h: HWND) { if h != g_fronts.v()[0] && isAppWindow(h, false) { let mut f = g_fronts.get(); f[1] = f[0]; f[0] = h; } }
 pub fn launchOnForeground(h: HWND) {
     let now = ticks();
-    if h != g_fronts.v()[0] && isAppWindow(h, false) { let mut f = g_fronts.get(); f[1] = f[0]; f[0] = h; }
+    frontIs(h);
     if isStartHost(h) {
         if now < g_startIgnored.v() { return; }
         g_startMon.set(unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) });
@@ -662,6 +716,7 @@ pub fn launchTick() {
         unsafe { let _ = EnumWindows(Some(one), LPARAM(0)); } // cloaked ones too
     }
     let fg = unsafe { GetForegroundWindow() };
+    frontIs(fg); // a new window can say that it is in front before it can be seen
     let (mut asked, mut bring) = (Vec::new(), Vec::new());
     for l in g_launches.get().iter_mut() {
         // Its window may have had the focus all along, which raises no event.

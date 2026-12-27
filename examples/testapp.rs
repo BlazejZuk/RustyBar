@@ -1,4 +1,5 @@
-// A stand-in app for tests. testapp <title> <x> <y> [delay=ms] [jump=ms] [single] [max] [cls=Name] [w=..] [h=..] [blankicon] [goneicon] [cover] [lazy=ms] [late=ms] [stays] [hold=path]
+// A stand-in app for tests. testapp <title> <x> <y> [delay=ms] [jump=ms] [single] [max] [cls=Name] [w=..] [h=..] [blankicon] [goneicon] [cover] [lazy=ms] [late=ms] [stays] [hold=path] [dialog] [owned]
+//   dialog: without the two boxes for its size, as a window that asks something; owned: it belongs to another window of its program that is hidden
 //   lazy: answers nothing for that long after it is minimized; late: makes itself small that long after it was taken out of the maximized state
 //   stays: cannot be minimized, as programs with administrator rights cannot by us
 //   hold: nobody else can read or write that file for three seconds, as when a virus scanner has it
@@ -77,9 +78,11 @@ unsafe fn wWinMain() -> i32 {
     for i in 4..argc { if argv[i] == "aware" { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); } }
     let title = if argc > 1 { argv[1].clone() } else { w("None") }; let mut cls = w("TestApp");
     X.set(if argc > 3 { argv[2].toi() } else { 100 }); Y.set(if argc > 3 { argv[3].toi() } else { 100 });
-    let (mut delay, mut jump, mut wide, mut ht) = (0, 0, 400, 300); let (mut single, mut mx) = (false, false); let mut cover = false;
+    let (mut delay, mut jump, mut wide, mut ht) = (0, 0, 400, 300); let (mut single, mut mx) = (false, false); let (mut cover, mut dialog, mut owned) = (false, false, false);
     for i in 4..argc {
         let a = &argv[i];
+        if *a == "dialog" { dialog = true; }
+        if *a == "owned" { owned = true; }
         if *a == "cover" { cover = true; }   // a strip that lies over everything and is no app
         if a.isAt(0, 6, "delay=") { delay = wtoi(&a[6..]); }
         if a.isAt(0, 5, "lazy=") { lazy.set(wtoi(&a[5..])); }
@@ -104,7 +107,8 @@ unsafe fn wWinMain() -> i32 {
         hbrBackground: CreateSolidBrush(COLORREF(70 | 110 << 8 | 160 << 16)), hIcon: icon(IDI_INFORMATION), hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), ..Default::default() };
     RegisterClassW(&wc);
     let bar = cls.isAt(0, 6, "Shell_");
-    let h = CreateWindowExW(if cover { WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE } else if bar { WS_EX_TOOLWINDOW } else { WINDOW_EX_STYLE(0) }, &cls.h(), &title.h(), if bar || cover || wide >= 1000 { WS_POPUP } else { WS_OVERLAPPEDWINDOW }, X.v(), Y.v(), wide, ht, None, None, Some(inst), None).unwrap_or_default();
+    let owner = if owned { CreateWindowExW(WINDOW_EX_STYLE(0), &cls.h(), &w("Hidden").h(), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst), None).ok() } else { None };
+    let h = CreateWindowExW(if cover { WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE } else if bar { WS_EX_TOOLWINDOW } else { WINDOW_EX_STYLE(0) }, &cls.h(), &title.h(), if bar || cover || wide >= 1000 { WS_POPUP } else if dialog { WS_CAPTION | WS_SYSMENU } else { WS_OVERLAPPEDWINDOW }, X.v(), Y.v(), wide, ht, owner, None, Some(inst), None).unwrap_or_default();
     let one = Some(HANDLE(1 as _));
     for i in 4..argc { if argv[i] == "blankicon" || argv[i] == "goneicon" {   // an icon with nothing in it, as some web apps of browsers have; one that is destroyed again
         let (hide, show) = ([0xFFu8; 128], [0u8; 128]);
