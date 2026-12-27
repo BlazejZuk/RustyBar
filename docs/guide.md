@@ -49,8 +49,8 @@ half a minute, it ends them, and they start again in the same way.
 - The bell counts notifications that arrived since you last opened them. Windows shows its notification centre on the
   main monitor only, so the bell of the other bars opens a list of its own there: scroll for older ones, click one to
   go to its app. Removing them, or answering, works in Windows' own; there is a link to it.
-- Apps opened from the desktop or from a folder open on the monitor where you clicked. A file on the desktop that opens in a
-  window you already have, such as a PDF in the browser, brings that window along (RustyBar settings > Behaviour can switch that off).
+- Apps and files opened from the desktop or from a folder open on the monitor where you clicked. If the app is open already, such as
+  a browser that shows a PDF, its window comes along (RustyBar settings > Behaviour can switch that off).
 - What a folder window opens, such as the window for extracting a zip, the properties of a file or a copy in progress, opens on
   the monitor of that folder. A rule for windows that come by themselves (RustyBar settings > Apps) goes first.
 - Right-click a button > Always open on this monitor: new windows of that app go there however you start it. Only a

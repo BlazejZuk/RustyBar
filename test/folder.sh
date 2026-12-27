@@ -29,5 +29,13 @@ folder Folder 1500; p click 1700 250; S=9.5 app 'C:\t\left.exe' Mine 100 100 del
 folder Folder 1500; p click 1700 250; app 'C:\t\explorer.exe' Menu 1400 420 cls=Menu w=1000 h=100; sleep 6; p click 1500 450; app 'C:\t\left.exe' Mine 100 100; check "from the menu of a folder, which was open for a while" "$(at Mine)" 1280; p post Menu 16 0 0 >/dev/null; shut
 folder Folder 1500; key search --name '^Folder$' key Return; app 'C:\t\left.exe' Mine 100 100; check "with the Enter key" "$(at Mine)" 1280; shut
 folder Folder 1500; app 'C:\t\solo.exe' Other 100 400; p click 1700 250; p click 300 550; app 'C:\t\left.exe' Mine 100 100; check "not after a click in another window" "$(at Mine)" 0; shut
+# an app that is there already: one that stayed loaded and shows its window again, one that is open, and one that goes back late
+player() { app 'C:\t\left.exe' Player 100 100 single "$@"; }
+player keeps; p post TestApp 16 0 0 >/dev/null; sleep .5; folder Folder 1500; p click 1700 250; player; check "an app that stayed loaded shows its window here" "$(at Player)" 1280; w taskkill /f /im left.exe >/dev/null; shut
+player; folder Folder 1500; p click 1700 250; player; check "an app that is open comes along" "$(at Player)" 1280
+app 'C:\t\explorer.exe' Second 100 400 cls=CabinetWClass; p click 300 550; player; check "and to the next folder as well" "$(at Player)" 0; shut; shut
+player; folder Folder 1500; p click 1700 250; p post CabinetWClass 16 0 0 >/dev/null; sleep .5; key search --name '^Player$' windowactivate --sync; check "but not when the folder was closed" "$(at Player)" 0; shut
+folder Folder 1500; p click 1700 250; S=6.5 app 'C:\t\left.exe' Late 100 100 jump=4000; check "one that goes back after four seconds comes here again" "$(at Late)" 1280; shut
+folder Folder 1500; p click 1700 250; S=4.5 app 'C:\t\left.exe' Moved 100 100; xdotool keydown ctrl; sleep .4; xdotool keyup ctrl; key search --name '^Moved$' windowmove 200 200; sleep 1; check "one that the person moved stays there" "$(at Moved)" 0; shut
 echo "desktop=2" > "$CFG/rules.txt"; bar; folder Folder 1500; p click 1700 250; app 'C:\t\left.exe' Mine 100 100; check "and where the app likes if that is the rule" "$(at Mine)" 0; shut
 settings; finish

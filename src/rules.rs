@@ -65,7 +65,7 @@ pub fn setRule(a: &App, r: &AppRule) -> bool {
 }
 
 /// The stableId of a monitor, or None when it is gone
-fn idOf(m: HMONITOR) -> Option<WString> {
+pub fn idOf(m: HMONITOR) -> Option<WString> {
     let mut mi = MONITORINFOEXW::default();
     mi.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
     if !unsafe { GetMonitorInfoW(m, &mut mi as *mut _ as *mut MONITORINFO) }.as_bool() { return None; }

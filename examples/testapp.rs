@@ -1,4 +1,5 @@
-// A stand-in app for tests. testapp <title> <x> <y> [delay=ms] [jump=ms] [single] [max] [cls=Name] [w=..] [h=..] [blankicon] [goneicon] [cover] [lazy=ms] [late=ms] [stays] [hold=path] [dialog] [owned]
+// A stand-in app for tests. testapp <title> <x> <y> [delay=ms] [jump=ms] [single] [max] [cls=Name] [w=..] [h=..] [blankicon] [goneicon] [cover] [lazy=ms] [late=ms] [stays] [hold=path] [dialog] [owned] [keeps]
+//   keeps: closing only hides its window, as apps do that stay loaded; "single" shows it again
 //   dialog: without the two boxes for its size, as a window that asks something; owned: it belongs to another window of its program that is hidden
 //   lazy: answers nothing for that long after it is minimized; late: makes itself small that long after it was taken out of the maximized state
 //   stays: cannot be minimized, as programs with administrator rights cannot by us
@@ -65,6 +66,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, l: LPARAM) -> LRESUL
     if m == WM_SIZE && wp.0 == SIZE_MINIMIZED as usize && lazy.v() > 0 { Sleep(lazy.v() as u32); }
     if m == WM_SIZE && wp.0 == SIZE_RESTORED as usize && late.v() > 0 && has(h, "was") { SetTimer(Some(h), 2, late.v() as u32, None); late.set(0); }
     if m == WM_SIZE && wp.0 == SIZE_MAXIMIZED as usize { SetPropW(h, &w("was").h(), Some(HANDLE(1 as _))); }
+    if m == WM_CLOSE && has(h, "keeps") { ShowWindow(h, SW_HIDE); return LRESULT(0); }
     if m == WM_TIMER && wp.0 == 2 { KillTimer(Some(h), 2); ShowWindow(h, SW_RESTORE); return LRESULT(0); }
     if m == WM_TIMER { KillTimer(Some(h), wp.0); SetWindowPos(h, None, X.v(), Y.v(), 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); }
     DefWindowProcW(h, m, wp, l)
@@ -117,6 +119,7 @@ unsafe fn wWinMain() -> i32 {
             if argv[i] == "goneicon" { DestroyIcon(ic); }
         }
     } }
+    for i in 4..argc { if argv[i] == "keeps" { SetPropW(h, &w("keeps").h(), one); } }
     for i in 4..argc { if argv[i] == "tray" { SetPropW(h, &w("tray").h(), one); addTray(h); } }
     for i in 4..argc { if argv[i] == "stays" { SetWindowsHookExW(WH_CBT, Some(stays), None, windows::Win32::System::Threading::GetCurrentThreadId()); } }
     if cls == "Windows.UI.Core.CoreWindow" { SetPropW(h, &w("start").h(), one); }

@@ -252,8 +252,8 @@ static kAll: &[Explained] = &[
         "A second click brings the same windows back. Switched off, the button clears all monitors at once, as Windows does.", Play(Story::DesktopOne)),
     more("startOn", "On which monitor Start opens when you press the Windows key.",
         "This is only about the key. A click on a Start button always opens Start on the monitor of that button. The setting counts for the whole PC.", Play(Story::StartOn)),
-    more("bring", "When you open a file from the desktop and its app is already open on another monitor, that window comes to you.",
-        "An example: your browser is open on the left monitor and you open a PDF from the desktop of the right one. Windows would show it on the left. With this setting the browser comes to the right monitor.", Play(Story::Bring)),
+    more("bring", "When you open a file from a folder or the desktop and its app is already open on another monitor, that window comes to you.",
+        "An example: your browser is open on the left monitor and you open a PDF from a folder on the right one. Windows would show it on the left. With this setting the browser comes to the right monitor.", Play(Story::Bring)),
     more("comeback", "When this monitor was off and is there again, its windows go back to their old places.",
         "Windows moves everything to another monitor when one is switched off or falls asleep, and often leaves it there. RustyBar remembers where the windows were and puts them back a few seconds after the monitor returns.", Play(Story::Comeback)),
 
