@@ -49,8 +49,8 @@ half a minute, it ends them, and they start again in the same way.
 - The bell counts notifications that arrived since you last opened them. Windows shows its notification centre on the
   main monitor only, so the bell of the other bars opens a list of its own there: scroll for older ones, click one to
   go to its app. Removing them, or answering, works in Windows' own; there is a link to it.
-- Apps opened from the desktop open on the monitor where you clicked. A file that opens in a window you already have,
-  such as a PDF in the browser, brings that window along (RustyBar settings > Behaviour can switch that off).
+- Apps opened from the desktop or from a folder open on the monitor where you clicked. A file on the desktop that opens in a
+  window you already have, such as a PDF in the browser, brings that window along (RustyBar settings > Behaviour can switch that off).
 - What a folder window opens, such as the window for extracting a zip, the properties of a file or a copy in progress, opens on
   the monitor of that folder. A rule for windows that come by themselves (RustyBar settings > Apps) goes first.
 - Right-click a button > Always open on this monitor: new windows of that app go there however you start it. Only a
@@ -58,7 +58,7 @@ half a minute, it ends them, and they start again in the same way.
 - Right-click a button > How it opens: on one monitor, on the one with the mouse or where it was last; in the middle,
   filling the monitor or in one half of it; and whether that also counts when you open it from another bar.
 - RustyBar settings > Apps has all of these rules in one list, and what counts for apps without a rule: for those opened
-  from a bar, from Start, from the desktop, and for windows that come by themselves, such as links.
+  from a bar, from Start, from the desktop or a folder, and for windows that come by themselves, such as links.
 - When a monitor was off or asleep and returns, windows that Windows moved to another monitor go back to it. Behaviour >
   Windows return with this monitor can switch that off.
 - Right-click an empty spot > Use another design: any ready-made design or one of your own.

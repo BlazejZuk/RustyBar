@@ -11,7 +11,7 @@ pub fn ruleFields() -> &'static [RuleField] {
     static v: [RuleField; 6] = [
         RuleField { key: "bar", num: rule!(bar), label: "Opened from a bar", about: "A click on a pinned app, or Open new window.", choices: "On the monitor of that bar|Where the app likes" },
         RuleField { key: "start", num: rule!(start), label: "Opened from Start or search", about: "Also from the Windows key.", choices: "On the monitor where Start was open|On the monitor with the mouse|On the main monitor|Where the app likes" },
-        RuleField { key: "desktop", num: rule!(desktop), label: "Opened from the desktop", about: "Icons, and files that open in a new window.", choices: "On the monitor of the icon|On the main monitor|Where the app likes" },
+        RuleField { key: "desktop", num: rule!(desktop), label: "Opened from the desktop or a folder", about: "Programs, and files that open in a new window.", choices: "On the monitor of the icon|On the main monitor|Where the app likes" },
         RuleField { key: "other", num: rule!(other), label: "Everything else", about: "Links, windows that other programs open, and apps that start with Windows.",
             choices: "Where the app likes|On the monitor with the mouse|On the monitor of the window in use|On the main monitor|With the other windows of that app|Where the app was last" },
         RuleField { key: "size", num: rule!(size), label: "A window that is brought to its monitor", about: "", choices: "Keeps its size and place|Goes to the middle|Fills the monitor" },
