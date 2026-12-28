@@ -26,11 +26,15 @@ jobs:
           key: lab-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.sha }}
           restore-keys: lab-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
       - run: rustup toolchain install --no-self-update
-      - run: cargo build --example lab
+      - run: cargo build --example lab --example flash
+      - run: cargo build --release --bin RustyBar
       - uses: actions/upload-artifact@v7
         with:
           name: lab
-          path: target/debug/examples/lab.exe
+          path: |
+            target/debug/examples/lab.exe
+            target/debug/examples/flash.exe
+            target/release/RustyBar.exe
           retention-days: 1
   try:
     needs: build
@@ -51,4 +55,14 @@ jobs:
         env: { GH_TOKEN: "${{ github.token }}" }
         run: ./test/windows/second.ps1
       - name: Lab
-        run: ./lab/lab.exe
+        run: ./lab/debug/examples/lab.exe
+      - name: Flash
+        if: always()
+        shell: powershell
+        run: ./test/windows/flash.ps1
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures-${{ matrix.os }}
+          path: ${{ runner.temp }}/shots
+          retention-days: 3

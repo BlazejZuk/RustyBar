@@ -66,7 +66,6 @@ unsafe fn act(h: HWND, op: &str, x: i32) -> String {
         "quiet+size" => to(SWP_NOSENDCHANGING),
         "quiet+noredraw" => to(SWP_NOSIZE | SWP_NOSENDCHANGING | SWP_NOREDRAW | SWP_NOCOPYBITS | SWP_DEFERERASE),
         "quiet+async" => to(SWP_NOSIZE | SWP_NOSENDCHANGING | SWP_ASYNCWINDOWPOS),
-        "defer" => { let d = BeginDeferWindowPos(1).unwrap(); let d = DeferWindowPos(d, h, None, x, r.top, 0, 0, f | SWP_NOSIZE | SWP_NOSENDCHANGING).unwrap(); format!("{:?}", EndDeferWindowPos(d).is_ok()) }
         "movewindow" => format!("{:?}", MoveWindow(h, x, r.top, 800, 600, false).is_ok()),
         "placement" | "placement+async" => {
             let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
@@ -112,7 +111,7 @@ fn main() { unsafe {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     let me = std::env::current_exe().unwrap();
     println!("---- what works at once on a program that does not answer (ms after the call)");
-    for how in ["h", "s"] { for op in ["plain", "async", "quiet", "quiet+size", "quiet+noredraw", "quiet+async", "defer", "movewindow", "placement", "placement+async", "hide", "layered", "region", "cloak", "notransition"] {
+    for how in ["h", "s"] { for op in ["plain", "async", "quiet", "quiet+size", "quiet+noredraw", "quiet+async", "movewindow", "placement", "placement+async", "hide", "layered", "region", "cloak", "notransition"] {
         let c = std::process::Command::new(&me).args(["child", how]).stdout(std::process::Stdio::piped()).spawn().unwrap();
         let h = loop { if let Ok(h) = FindWindowW(w!("Lab"), PCWSTR::null()) { if how == "h" || IsWindowVisible(h).as_bool() { break h; } } Sleep(1); };
         Sleep(60); // it sleeps for 300 now

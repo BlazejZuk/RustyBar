@@ -1,0 +1,205 @@
+// Measures on real Windows with two monitors whether something that is opened shows on the wrong one first. For machines without a person, as GitHub's:
+// it moves the mouse, clicks and closes windows. test/windows/flash.ps1 uses it.
+//   flash open FILE by|enter|click X on MONITOR for MS : opens FILE from a folder window on that monitor and tells what every new window did
+//   flash open FILE enter 1 6000 NAME       the folder is on monitor 1 (counted from the left, from 0); Enter
+//   flash open FILE click 1 6000 NAME       the same with a double click
+//   flash teach FILE 0 max|normal|big NAME  opens it plainly, puts its window on monitor 0 and closes it, so that the app remembers that place
+//   flash close                             closes all windows that are not the machine's own
+#![allow(non_snake_case, non_upper_case_globals, unused_must_use)]
+use std::collections::BTreeMap;
+use std::sync::{atomic::{AtomicBool, Ordering::SeqCst}, Arc, Mutex};
+use windows::core::{w, Interface, BOOL, BSTR, HSTRING, PCWSTR};
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::{Direct3D::*, Direct3D11::*, Dwm::*, Dxgi::*, Gdi::*};
+use windows::Win32::System::{Com::*, Performance::*, Threading::*, Variant::VARIANT};
+use windows::Win32::UI::{Accessibility::*, HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*};
+
+fn now() -> i64 { let (mut c, mut f) = (0, 0); unsafe { QueryPerformanceCounter(&mut c); QueryPerformanceFrequency(&mut f); } (c as i128 * 1_000_000 / f as i128) as i64 }
+fn rect(h: HWND) -> RECT { let mut r = RECT::default(); unsafe { GetWindowRect(h, &mut r); } r }
+fn class(h: HWND) -> String { let mut c = [0u16; 128]; let n = unsafe { GetClassNameW(h, &mut c) }; String::from_utf16_lossy(&c[..n as usize]) }
+fn cloaked(h: HWND) -> bool { let mut c = 0u32; unsafe { DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut c as *mut _ as *mut _, 4).is_ok() && c != 0 } }
+fn program(h: HWND) -> String { unsafe {
+    let mut pid = 0; GetWindowThreadProcessId(h, Some(&mut pid));
+    let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return format!("?{pid}") };
+    let mut b = [0u16; 600]; let mut n = 600;
+    QueryFullProcessImageNameW(p, PROCESS_NAME_FORMAT(0), windows::core::PWSTR(b.as_mut_ptr()), &mut n);
+    CloseHandle(p);
+    String::from_utf16_lossy(&b[..n as usize]).rsplit('\\').next().unwrap_or("").to_lowercase()
+} }
+fn tops() -> Vec<HWND> {
+    unsafe extern "system" fn one(h: HWND, p: LPARAM) -> BOOL { (*(p.0 as *mut Vec<HWND>)).push(h); TRUE }
+    let mut v: Vec<HWND> = vec![]; unsafe { EnumWindows(Some(one), LPARAM(&mut v as *mut _ as isize)); } v
+}
+fn screens() -> Vec<RECT> {
+    unsafe extern "system" fn one(_: HMONITOR, _: HDC, r: *mut RECT, p: LPARAM) -> BOOL { (*(p.0 as *mut Vec<RECT>)).push(*r); TRUE }
+    let mut v: Vec<RECT> = vec![]; unsafe { EnumDisplayMonitors(None, None, Some(one), LPARAM(&mut v as *mut _ as isize)); }
+    v.sort_by_key(|r: &RECT| r.left); v
+}
+fn on(r: &RECT, s: &[RECT]) -> i32 { // the monitor that shows most of it
+    let mut best = (-1, 0i64);
+    for (i, m) in s.iter().enumerate() { let a = (r.right.min(m.right) - r.left.max(m.left)).max(0) as i64 * (r.bottom.min(m.bottom) - r.top.max(m.top)).max(0) as i64; if a > best.1 { best = (i as i32, a); } }
+    best.0
+}
+/// Something that a person takes for a window: not a tooltip, menu, shadow or a speck
+fn counts(h: HWND) -> bool { unsafe {
+    let (s, x, r) = (GetWindowLongPtrW(h, GWL_STYLE) as u32, GetWindowLongPtrW(h, GWL_EXSTYLE) as u32, rect(h));
+    (s & WS_CHILD.0) == 0 && (x & WS_EX_TRANSPARENT.0) == 0 && r.right - r.left > 100 && r.bottom - r.top > 60 && !["tooltips_class32", "#32768", "SysShadow", "RustyBar.Bar", "RustyBar.Tip", "Shell_TrayWnd", "MultitaskingViewFrame", "ForegroundStaging", "XamlExplorerHostIslandWindow"].contains(&class(h).as_str())
+} }
+
+// ---- what the monitors really showed: Windows tells which parts of a screen it drew anew
+struct Drawn { at: i64, screen: usize, r: RECT }
+fn film(screen: usize, s: Vec<RECT>, out: Arc<Mutex<Vec<Drawn>>>, stop: Arc<AtomicBool>) { unsafe {
+    let f: IDXGIFactory1 = CreateDXGIFactory1().unwrap();
+    for i in 0.. { let Ok(a) = f.EnumAdapters1(i) else { break }; for k in 0.. { let Ok(o) = a.EnumOutputs(k) else { break };
+        let d = o.GetDesc().unwrap(); if d.DesktopCoordinates != s[screen] || !d.AttachedToDesktop.as_bool() { continue; }
+        let mut dev = None;
+        if let Err(e) = D3D11CreateDevice(&a, D3D_DRIVER_TYPE_UNKNOWN, HMODULE::default(), D3D11_CREATE_DEVICE_FLAG(0), None, D3D11_SDK_VERSION, Some(&mut dev), None, None) { println!("no film: {e}"); return; }
+        let dup = match o.cast::<IDXGIOutput1>().unwrap().DuplicateOutput(dev.as_ref().unwrap()) { Ok(d) => d, Err(e) => { println!("no film of {screen}: {e}"); return; } };
+        let mut buf = vec![RECT::default(); 4096];
+        while !stop.load(SeqCst) {
+            let (mut info, mut res) = (DXGI_OUTDUPL_FRAME_INFO::default(), None);
+            if dup.AcquireNextFrame(50, &mut info, &mut res).is_err() { continue; }
+            if info.LastPresentTime != 0 && info.TotalMetadataBufferSize > 0 {
+                let mut n = 0; let mut fq = 0; QueryPerformanceFrequency(&mut fq);
+                let at = (info.LastPresentTime as i128 * 1_000_000 / fq as i128) as i64;
+                if dup.GetFrameDirtyRects((buf.len() * size_of::<RECT>()) as u32, buf.as_mut_ptr(), &mut n).is_ok() {
+                    for r in &buf[..n as usize / size_of::<RECT>()] { let o = s[screen]; out.lock().unwrap().push(Drawn { at, screen, r: RECT { left: r.left + o.left, top: r.top + o.top, right: r.right + o.left, bottom: r.bottom + o.top } }); }
+                }
+            }
+            drop(res); dup.ReleaseFrame();
+        }
+        return;
+    } }
+    println!("no film of {screen}: no such output");
+} }
+
+// ---- what every new window did
+#[derive(Clone, PartialEq)] struct State { visible: bool, cloaked: bool, r: (i32, i32, i32, i32), style: u32, zoomed: bool }
+fn stateOf(h: HWND) -> State { let r = rect(h); unsafe { State { visible: IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool(), cloaked: cloaked(h), r: (r.left, r.top, r.right, r.bottom), style: GetWindowLongPtrW(h, GWL_STYLE) as u32, zoomed: IsZoomed(h).as_bool() } } }
+struct Seen { h: isize, name: String, class: String, steps: Vec<(i64, State)>, counts: bool }
+fn watch(old: Vec<isize>, seen: Arc<Mutex<Vec<Seen>>>, stop: Arc<AtomicBool>) { unsafe {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+    let was: BTreeMap<isize, State> = old.iter().map(|&h| (h, stateOf(HWND(h as _)))).collect();
+    let mut last = 0;
+    let mut all: Vec<HWND> = vec![];
+    while !stop.load(SeqCst) {
+        let n = now();
+        if n - last > 1000 { all = tops(); last = n; } // the list costs more than looking at single windows
+        for &h in &all {
+            let k = h.0 as isize;
+            let mut v = seen.lock().unwrap();
+            let i = v.iter().position(|s| s.h == k);
+            if i.is_none() && was.contains_key(&k) && { let s = stateOf(h); let o: &State = &was[&k]; (s.visible && !s.cloaked) == (o.visible && !o.cloaked) && s.r == o.r } { continue; }
+            let i = i.unwrap_or_else(|| { v.push(Seen { h: k, name: program(h), class: class(h), steps: vec![], counts: false }); v.len() - 1 });
+            if !IsWindow(Some(h)).as_bool() { continue; }
+            let s = stateOf(h);
+            if v[i].steps.last().map(|x| &x.1) != Some(&s) { v[i].steps.push((now(), s)); }
+            if !v[i].counts { v[i].counts = counts(h); }
+        }
+        std::thread::sleep(std::time::Duration::from_micros(200));
+    }
+} }
+
+// ---- the folder and what is in it
+fn send(i: &[INPUT]) { unsafe { SendInput(i, size_of::<INPUT>() as i32); } }
+fn press(k: VIRTUAL_KEY) { for f in [KEYBD_EVENT_FLAGS(0), KEYEVENTF_KEYUP] { let mut i = INPUT { r#type: INPUT_KEYBOARD, ..Default::default() }; i.Anonymous.ki.wVk = k; i.Anonymous.ki.dwFlags = f; send(&[i]); unsafe { Sleep(30); } } }
+fn mouse(f: MOUSE_EVENT_FLAGS) { let mut i = INPUT { r#type: INPUT_MOUSE, ..Default::default() }; i.Anonymous.mi.dwFlags = f; send(&[i]); }
+fn doubleClick(x: i32, y: i32) { unsafe { SetCursorPos(x, y); Sleep(120); mouse(MOUSEEVENTF_LEFTDOWN); Sleep(40); mouse(MOUSEEVENTF_LEFTUP); Sleep(90); mouse(MOUSEEVENTF_LEFTDOWN); Sleep(70); mouse(MOUSEEVENTF_LEFTUP); } }
+fn front(h: HWND) { unsafe { for _ in 0..10 { let mut i = INPUT { r#type: INPUT_MOUSE, ..Default::default() }; i.Anonymous.mi.dwFlags = MOUSEEVENTF_MOVE; send(&[i]); SetForegroundWindow(h); Sleep(60); if GetForegroundWindow() == h { return; } press(VK_MENU); } } }
+/// A folder window with that file selected, in the middle of the monitor
+fn folder(file: &str, screen: &RECT) -> Option<HWND> { unsafe {
+    let old = tops();
+    let (dir, args) = (file.rsplit_once('\\').unwrap().0, HSTRING::from(format!("/n,/select,\"{file}\"")));
+    ShellExecuteW(None, w!("open"), w!("explorer.exe"), &args, PCWSTR::null(), SW_SHOWNORMAL);
+    for _ in 0..200 { Sleep(50); if let Some(&h) = tops().iter().find(|h| !old.contains(h) && class(**h) == "CabinetWClass" && IsWindowVisible(**h).as_bool() && !cloaked(**h)) {
+        Sleep(1500);
+        let (w, t) = (screen.right - screen.left, screen.bottom - screen.top);
+        ShowWindow(h, SW_RESTORE);
+        SetWindowPos(h, None, screen.left + w / 8, screen.top + t / 8, w * 3 / 4, t * 5 / 8, SWP_NOZORDER);
+        Sleep(700); front(h); Sleep(500); return Some(h);
+    } }
+    println!("no folder window for {dir}"); None
+} }
+fn place(h: HWND, name: &str) -> Option<(i32, i32)> { unsafe { // where that file is in the folder window
+    let a: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
+    for _ in 0..20 {
+        let e = a.ElementFromHandle(h).ok()?;
+        for n in [name, name.rsplit_once('.').map_or(name, |x| x.0)] {
+            let c = a.CreateAndCondition(&a.CreatePropertyCondition(UIA_NamePropertyId, &VARIANT::from(BSTR::from(n))).ok()?, &a.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_ListItemControlTypeId.0)).ok()?).ok()?;
+            if let Ok(i) = e.FindFirst(TreeScope_Descendants, &c) { if let Ok(r) = i.CurrentBoundingRectangle() { if r.right > r.left { return Some((r.left + (r.right - r.left).min(120) / 2, (r.top + r.bottom) / 2)); } } }
+        }
+        Sleep(200);
+    }
+    None
+} }
+fn closeAll() { unsafe { for _ in 0..3 {
+    let mut any = false;
+    for h in tops() { if IsWindowVisible(h).as_bool() && counts(h) && !["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "ConsoleWindowClass", "Windows.UI.Core.CoreWindow"].contains(&class(h).as_str()) && !class(h).starts_with("RustyBar") && !cloaked(h) && !["runner.listener.exe", "hosted-compute-agent"].contains(&program(h).as_str()) { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)); any = true; } }
+    if !any { return; } Sleep(1200);
+} } }
+fn shell(file: &str) { let f = HSTRING::from(file); unsafe { ShellExecuteW(None, w!("open"), &f, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL); } }
+
+fn main() { unsafe {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    let a: Vec<String> = std::env::args().collect();
+    let s = screens();
+    let arg = |i: usize| a.get(i).cloned().unwrap_or_default();
+    match arg(1).as_str() {
+        "close" => closeAll(),
+        "teach" => {
+            let (m, old) = (s[arg(3).parse::<usize>().unwrap()], tops());
+            shell(&arg(2));
+            let wait: u32 = arg(6).parse().unwrap_or(5000);
+            Sleep(wait);
+            let Some(h) = tops().into_iter().find(|h| !old.contains(h) && IsWindowVisible(*h).as_bool() && !cloaked(*h) && counts(*h) && GetWindowTextLengthW(*h) > 0) else { println!("teach {}: no window", arg(5)); return };
+            ShowWindow(h, SW_RESTORE); Sleep(200);
+            SetWindowPos(h, None, m.left + 200, m.top + 120, 900, 640, SWP_NOZORDER); Sleep(400);
+            if arg(4) == "max" { ShowWindow(h, SW_MAXIMIZE); Sleep(700); }
+            println!("teach {}: {} {} on {} {}", arg(5), program(h), class(h), on(&rect(h), &s), if IsZoomed(h).as_bool() { "max" } else { "normal" });
+            Sleep(500); PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)); Sleep(2000);
+        }
+        "open" => {
+            let (file, how, right, ms, name) = (arg(2), arg(3), arg(4).parse::<usize>().unwrap(), arg(5).parse::<u32>().unwrap(), arg(6));
+            let Some(f) = folder(&file, &s[right]) else { return };
+            let at = if how == "click" { place(f, file.rsplit('\\').next().unwrap()) } else { None };
+            if how == "click" && at.is_none() { println!("{name}: the file is not in the folder window"); }
+            let (stop, seen, drawn) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(Vec::<Seen>::new())), Arc::new(Mutex::new(Vec::<Drawn>::new())));
+            let old: Vec<isize> = tops().iter().map(|h| h.0 as isize).collect();
+            let mut t = vec![];
+            for i in 0..s.len() { let (s, d, p) = (s.clone(), drawn.clone(), stop.clone()); t.push(std::thread::spawn(move || film(i, s, d, p))); }
+            { let (o, n, p) = (old.clone(), seen.clone(), stop.clone()); t.push(std::thread::spawn(move || watch(o, n, p))); }
+            Sleep(700);
+            let from = now();
+            if let Some((x, y)) = at { doubleClick(x, y); } else { press(VK_RETURN); }
+            Sleep(ms);
+            stop.store(true, SeqCst); for x in t { x.join(); }
+            let ms = |t: i64| format!("{:.1}", (t - from) as f64 / 1000.0);
+            let mut wrongs: Vec<(i64, i64, RECT)> = vec![];
+            for w in seen.lock().unwrap().iter().filter(|w| w.counts && w.steps.iter().any(|x| x.1.visible && !x.1.cloaked)) {
+                let (mut bad, mut good, mut first, mut end) = (0, 0, 0, -1);
+                for i in 0..w.steps.len() {
+                    let (t, st) = &w.steps[i];
+                    if !st.visible || st.cloaked { continue; }
+                    let r = RECT { left: st.r.0, top: st.r.1, right: st.r.2, bottom: st.r.3 };
+                    if r.right - r.left < 60 || r.bottom - r.top < 40 { continue; }
+                    let (m, to) = (on(&r, &s), w.steps.get(i + 1).map_or(from + 1000 * arg(5).parse::<i64>().unwrap(), |x| x.0));
+                    if m < 0 { continue; }
+                    if first == 0 { first = *t; }
+                    end = m;
+                    if m == right as i32 { good += to - t; } else { bad += to - t; wrongs.push((*t, to, r)); }
+                }
+                println!("{} {:22} {:24} made {:>7} seen {:>7} wrong for {:>7} ms, ends on {}", if end < 0 { "-----" } else if end != right as i32 { "STAYS" } else if bad > 0 { "FLASH" } else { "ok   " }, name, format!("{} {}", w.name, w.class).chars().take(48).collect::<String>(), ms(w.steps[0].0), if first == 0 { "never".into() } else { ms(first) }, bad as f64 / 1000.0, if end == right as i32 { "the right one" } else { "the wrong one" });
+                if std::env::var("STEPS").is_ok() || bad > 0 { for (t, x) in w.steps.iter().take(24) { println!("        {:>8} {}{}{} {:?} caption {}", ms(*t), if x.visible { "visible" } else { "hidden" }, if x.cloaked { " cloaked" } else { "" }, if x.zoomed { " max" } else { "" }, x.r, x.style & WS_CAPTION.0 == WS_CAPTION.0); } }
+                let _ = good;
+            }
+            // pictures of the wrong monitor in which something of the size of a window was drawn while one was there
+            let d = drawn.lock().unwrap();
+            let big: Vec<_> = d.iter().filter(|x| x.screen != right && x.at >= from && x.r.right - x.r.left >= 200 && x.r.bottom - x.r.top >= 100).collect();
+            let mut times: Vec<i64> = big.iter().map(|x| x.at).collect(); times.dedup();
+            println!("      {name}: {} pictures of the wrong monitor changed{}; {} of the right one", times.len(), times.first().map_or(String::new(), |a| format!(" from {} to {}, first {:?}", ms(*a), ms(*times.last().unwrap()), { let r = big[0].r; (r.left, r.top, r.right, r.bottom) })), d.iter().filter(|x| x.screen == right && x.at >= from).count());
+            closeAll();
+        }
+        _ => println!("flash open|teach|close, see its first lines"),
+    }
+} }

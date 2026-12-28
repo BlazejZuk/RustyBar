@@ -39,6 +39,10 @@ features = [
   "Networking_Connectivity", "Storage_Streams", "UI_Notifications", "UI_Notifications_Management",
 ]
 
+[dev-dependencies.windows] # for examples/flash.rs, which looks at what the monitors really show
+version = "=0.62.2"
+features = ["Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common"]
+
 [build-dependencies]
 embed-resource = "3"
 
