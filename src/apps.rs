@@ -598,6 +598,7 @@ fn info(m: HMONITOR) -> Option<MONITORINFO> {
 }
 
 pub fn monitorOf(h: HWND) -> HMONITOR {
+    if let Some(m) = headsFor(h) { return m; }
     let mut wp = placement();
     let mut r = RECT::default();
     unsafe {
@@ -778,6 +779,47 @@ pub fn moversReady() {
         });
     }
 }
+fn jumpTo(h: HWND, x: i32, y: i32) { unsafe { let _ = SetWindowPos(h, None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING); } }
+/// A window that is on its way to a monitor with another scaling. Before Windows lets it cross, it asks the program how large it is to be there, and a
+/// program that is busy starting answers late. Until then the window lies beside all monitors, where nobody sees it on the wrong one: Windows counts that
+/// place to the monitor that it comes from, so it gets there without a question. was, at: its left and top before and there; gaveUp: it took too long
+#[derive(Clone, Copy)]
+struct Aside { was: (i32, i32), at: (i32, i32), to: Sent<HMONITOR>, since: u64, gaveUp: bool }
+static g_aside: Shared<BTreeMap<usize, Aside>> = Shared::new(BTreeMap::new());
+const kAside: u64 = 2000; // then it is better seen on the wrong monitor than not at all
+fn corner(h: HWND) -> Option<(i32, i32)> { let mut r = RECT::default(); unsafe { GetWindowRect(h, &mut r).is_ok().then_some((r.left, r.top)) } }
+/// The monitor that a window beside all monitors is meant for
+fn headsFor(h: HWND) -> Option<HMONITOR> { g_aside.change(|all| all.get(&key(h)).copied()).filter(|o| !o.gaveUp && corner(h) == Some(o.at)).map(|o| o.to.0) }
+fn besideAll(r: &RECT, a: &MONITORINFO, from: HMONITOR) -> Option<(i32, i32)> {
+    let (w, h, m) = (r.right - r.left, r.bottom - r.top, a.rcMonitor);
+    let (x, y) = (r.left.min(m.right - w).max(m.left), r.top.min(m.bottom - h).max(m.top));
+    [(x, m.top - h - 64), (x, m.bottom + 64), (m.left - w - 64, y), (m.right + 64, y)].into_iter().find(|&(x, y)| unsafe {
+        let there = rc(x, y, x + w, y + h);
+        MonitorFromRect(&there, MONITOR_DEFAULTTONULL).0.is_null() && MonitorFromRect(&there, MONITOR_DEFAULTTONEAREST) == from
+    })
+}
+fn putAside(h: HWND, was: (i32, i32), at: (i32, i32), to: HMONITOR) {
+    let now = unsafe { GetTickCount64() };
+    let goes = g_aside.change(|all| {
+        if all.get(&key(h)).is_some_and(|o| o.gaveUp) { return false; }
+        all.insert(key(h), Aside { was, at, to: Sent(to), since: now, gaveUp: false });
+        true
+    });
+    if goes { jumpTo(h, at.0, at.1); }
+}
+/// After that long there it goes back to where it was; one that has left is forgotten
+fn asideEnds(h: HWND, after: u64) {
+    let Some(o) = g_aside.change(|all| all.get(&key(h)).copied()) else { return };
+    let now = unsafe { GetTickCount64() };
+    if corner(h) != Some(o.at) { if !o.gaveUp || now > o.since + 60000 { g_aside.change(|all| all.remove(&key(h))); } return; }
+    if o.gaveUp || now < o.since + after { return; }
+    g_aside.change(|all| if let Some(o) = all.get_mut(&key(h)) { o.gaveUp = true; });
+    jumpTo(h, o.was.0, o.was.1);
+    let k = key(h);
+    logLater(move || format!("{} does not answer and stays where it was", baseName(&exeOf(windowOf(k)))));
+}
+/// Looked at now and then, so that no window stays there. all: also those that have just come, because RustyBar ends
+pub fn asideLook(all: bool) { for k in g_aside.change(|a| a.keys().copied().collect::<Vec<_>>()) { asideEnds(windowOf(k), if all { 0 } else { kAside }); } }
 /// Puts a window on another monitor this instant, also while its program is busy starting and hears nothing. Most calls that move the window of another
 /// program ask that program first. With SWP_NOSENDCHANGING and without a new size Windows moves the window and only then tells its program; the call
 /// comes back when that has listened, so it runs in a thread that nobody waits for. That thread then also corrects the size.
@@ -787,6 +829,7 @@ pub fn moveAtOnce(h: HWND, to: HMONITOR) -> bool {
     let (Some(a), Some(b)) = (info(from), info(to)) else { return false };
     let mut r = RECT::default();
     unsafe { if from == to || IsIconic(h).as_bool() || GetWindowRect(h, &mut r).is_err() { return false; } }
+    let aside = if dpiOf(from) != dpiOf(to) && !isStretched(h) { besideAll(&r, &a, from) } else { None };
     // While the program does not listen, it can put the window somewhere else, and that comes here again. Only the last time counts for its size and place.
     static newest: Shared<(u64, BTreeMap<usize, u64>)> = Shared::new((0, BTreeMap::new()));
     let mine = newest.change(|n| { n.0 += 1; n.1.insert(key(h), n.0); n.0 });
@@ -794,9 +837,9 @@ pub fn moveAtOnce(h: HWND, to: HMONITOR) -> bool {
     let job = move || {
         let (from, to, h, a, b, r) = (it.0.take(), it.1.take(), it.2.take(), it.3.take(), it.4.take(), it.5.take());
         let n = if unsafe { IsZoomed(h) }.as_bool() { filling(&r, &a, &b, dpiOf(from), dpiOf(to)) } else { placeOn(&r, &a.rcWork, &b.rcWork, 96, 96, false) };
-        unsafe {
-            let _ = SetWindowPos(h, None, n.left, n.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING);
-        }
+        if let Some(p) = aside { putAside(h, (r.left, r.top), p, to); }
+        jumpTo(h, n.left, n.top);
+        if aside.is_some() { asideEnds(h, 0); }
         let last = newest.change(|n| if n.1.get(&key(h)) == Some(&mine) { n.1.remove(&key(h)) } else { None }).is_some();
         if last && unsafe { IsWindow(Some(h)) }.as_bool() && monitorOf(h) == to { settle(h, &r, &a, &b, dpiOf(from), dpiOf(to)); }
     };

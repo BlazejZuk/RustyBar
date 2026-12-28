@@ -291,6 +291,7 @@ pub fn wWinMain(inst: HINSTANCE, _: PWSTR) -> i32 { // main.rs calls it
         }
         barsDestroy();
         trayDestroy();
+        asideLook(true);
         showWindowsTaskbars();
         logf!("exited");
         ExitProcess(0)

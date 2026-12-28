@@ -7,13 +7,14 @@ use crate::common::*;
 use std::time::{Duration, Instant};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::SystemInformation::GetTickCount64;
-use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, SwitchToThread, THREAD_PRIORITY_TIME_CRITICAL};
+use windows::Win32::System::Threading::{CreateWaitableTimerExW, GetCurrentThread, SetThreadPriority, SetWaitableTimer, SwitchToThread, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, INFINITE, THREAD_PRIORITY_TIME_CRITICAL, TIMER_ALL_ACCESS};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VIRTUAL_KEY, VK_LBUTTON, VK_LWIN, VK_RWIN};
 
-/// A new window. until: how long it is kept on its monitor; shown: when it was seen first, 0: not yet; thread: the one that made it
+/// A new window. until: how long it is kept on its monitor; shown: when it was seen first, 0: not yet; thread: the one that made it;
+/// asked: when it was told to move and has not done so yet
 #[derive(Clone, Copy)]
-struct Guest { home: Home, until: u64, shown: u64, moves: u32, unseen: bool, thread: u32 }
+struct Guest { home: Home, until: u64, shown: u64, moves: u32, unseen: bool, thread: u32, asked: Option<Instant> }
 static g_guests: G<BTreeMap<usize, Guest>> = G::new(BTreeMap::new());
 static g_ears: G<BTreeMap<u32, HWINEVENTHOOK>> = G::new(BTreeMap::new()); // threads of whose windows we hear when they move: all windows together would be far too many
 static g_said: std::sync::Mutex<BTreeMap<usize, Sent<Home>>> = std::sync::Mutex::new(BTreeMap::new()); // where they go, for the bars
@@ -56,7 +57,7 @@ fn look(h: HWND, moved: bool, since: Instant) {
     if home.mon.0.is_null() { { let (t, w, m) = (s.tell(h), home.why, home.mon.0 as usize); let c = className(h).to_string(); logLater(move || format!("{t} | {c} -> {m:x} {w}")); } return; } // DEBUG
     let thread = unsafe { GetWindowThreadProcessId(h, None) };
     say(h, Some(home));
-    let g = Guest { home, until: ticks() + kHidden, shown: 0, moves: 0, unseen: false, thread };
+    let g = Guest { home, until: ticks() + kHidden, shown: 0, moves: 0, unseen: false, thread, asked: None };
     g_guests.get().insert(k, g);
     keep(h, g, since);
     lap("keep"); // DEBUG
@@ -86,15 +87,29 @@ fn keep(h: HWND, mut g: Guest, since: Instant) {
         if g.unseen { settleShown(h); }
     }
     // Some would fight for their place for ever
-    if g.moves < 12 && !unsafe { IsIconic(h) }.as_bool() && monitorOf(h) != g.home.mon && !(seen && !hasTitleBar(h) && fills(h)) && moveAtOnce(h, g.home.mon) {
+    let waits = g.asked.is_some_and(|t| t.elapsed() < Duration::from_millis(50));
+    if g.moves < 12 && !waits && !unsafe { IsIconic(h) }.as_bool() && monitorOf(h) != g.home.mon && !(seen && !hasTitleBar(h) && fills(h)) && moveAtOnce(h, g.home.mon) {
         g.moves += 1;
         if !seen { g.unseen = true; }
         let asked = since.elapsed();
         while monitorOf(h) != g.home.mon && since.elapsed() < asked + Duration::from_millis(1) { unsafe { let _ = SwitchToThread(); } } // the next event is not to find it where it was
+        g.asked = (monitorOf(h) != g.home.mon).then(Instant::now);
         let (took, late, k) = (since.elapsed().as_micros(), now - g.shown, key(h));
         logLater(move || format!("moved {} {}, in {took} us ({} to decide)", baseName(&exeOf(windowOf(k))), if seen { format!("at once, {late} ms after it was shown") } else { "before it is shown".into() }, asked.as_micros()));
     }
     if let Some(o) = g_guests.get().get_mut(&key(h)) { *o = g; }
+}
+/// Looks after those that have just come more often than Windows tells about them: it does that only when their program has dealt with being moved, and
+/// some draw everything anew first. Whether there are any.
+fn watch() -> bool {
+    let now = ticks();
+    let all: Vec<(usize, Guest)> = g_guests.get().iter().filter(|(_, g)| now <= if g.shown != 0 { min(g.until, g.shown + 2500) } else { g.until }).map(|(&k, &g)| (k, g)).collect();
+    for &(k, mut g) in &all {
+        let h = windowOf(k);
+        if monitorOf(h) != g.home.mon || (g.shown == 0 && unsafe { IsWindowVisible(h) }.as_bool()) { keep(h, g, Instant::now()); }
+        else if g.asked.take().is_some() { if let Some(o) = g_guests.get().get_mut(&k) { *o = g; } }
+    }
+    !all.is_empty()
 }
 fn leave(h: HWND) {
     let Some(g) = g_guests.get().remove(&key(h)) else { return };
@@ -117,6 +132,12 @@ unsafe extern "system" fn onEvent(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32, 
     if ev == EVENT_SYSTEM_MOVESIZESTART || ev == EVENT_OBJECT_DESTROY { leave(h); return; } // the person drags it
     look(h, ev == EVENT_OBJECT_LOCATIONCHANGE, Instant::now());
 }
+fn tidy() {
+    let now = ticks();
+    let old: Vec<usize> = g_guests.get().iter().filter(|(&k, g)| now > g.until || !unsafe { IsWindow(Some(windowOf(k))) }.as_bool()).map(|(&k, _)| k).collect();
+    for k in old { leave(windowOf(k)); }
+    asideLook(false);
+}
 /// Runs until the program ends
 pub fn doorOpen() {
     momentTell();
@@ -128,14 +149,15 @@ pub fn doorOpen() {
             SetWinEventHook(a, b, None, Some(onEvent), 0, 0, WINEVENT_OUTOFCONTEXT);
         }
         SetTimer(None, 0, 1000, None);
+        let clock = CreateWaitableTimerExW(None, PCWSTR::null(), CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS.0).unwrap_or_default();
         let mut m = MSG::default();
-        while GetMessageW(&mut m, None, 0, 0).0 > 0 {
-            if m.message == WM_TIMER {
-                let now = ticks();
-                let old: Vec<usize> = g_guests.get().iter().filter(|(&k, g)| now > g.until || !IsWindow(Some(windowOf(k))).as_bool()).map(|(&k, _)| k).collect();
-                for k in old { leave(windowOf(k)); }
+        loop {
+            while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() { // calls onEvent as well
+                if m.message == WM_TIMER { tidy(); }
+                DispatchMessageW(&m);
             }
-            DispatchMessageW(&m);
+            let often = watch() && !clock.0.is_null() && SetWaitableTimer(clock, &-5000, 0, None, None, false).is_ok(); // half a millisecond
+            MsgWaitForMultipleObjects(if often { Some(std::slice::from_ref(&clock)) } else { None }, false, INFINITE, QS_ALLINPUT);
         }
     });
 }

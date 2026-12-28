@@ -43,6 +43,11 @@ jobs:
         os: [windows-2025, windows-11-arm]
         set: [own, apps]
         screens: [""]
+        include:
+          - { os: windows-2025, set: own, screens: "-W 3840 -H 2160 -Scales 150,175" }
+          - { os: windows-2025, set: code, screens: "-W 3840 -H 2160 -Scales 150,175" }
+          - { os: windows-2025, set: files, screens: "-W 3840 -H 2160 -Scales 150,175" }
+          - { os: windows-11-arm, set: files, screens: "-W 3840 -H 2160 -Scales 150,175" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
