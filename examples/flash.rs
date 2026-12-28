@@ -301,47 +301,73 @@ fn info(h: HWND) -> String { unsafe {
     let name = |w: HWND| if w.0.is_null() { "none".to_string() } else { format!("{}{}", class(w), if w == h { " itself" } else { "" }) };
     format!("in front {}, flags {:x}, active {}, focus {}, dpi {}", if GetForegroundWindow() == h { "yes".into() } else { class(GetForegroundWindow()) }, g.flags.0, name(g.hwndActive), name(g.hwndFocus), GetDpiForWindow(h))
 } }
+fn chosen(h: HWND, name: &str) -> String { unsafe {
+    let Ok(a) = CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER) else { return String::new() };
+    let focused = a.GetFocusedElement().map(|e| format!("{} of type {}", e.CurrentName().unwrap_or_default(), e.CurrentControlType().unwrap_or_default().0 - 50000)).unwrap_or("nothing".into());
+    let is = |p: UIA_PROPERTY_ID| -> String {
+        let f = || -> windows::core::Result<bool> { let e = a.ElementFromHandle(h)?; let c = a.CreateAndCondition(&a.CreatePropertyCondition(UIA_NamePropertyId, &VARIANT::from(BSTR::from(name)))?, &a.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_ListItemControlTypeId.0))?)?; bool::try_from(&e.FindFirst(TreeScope_Descendants, &c)?.GetCurrentPropertyValue(p)?) };
+        f().map_or("?".into(), |v| v.to_string())
+    };
+    format!("focus on \"{focused}\", {name} selected {}, has focus {}", is(UIA_SelectionItemIsSelectedPropertyId), is(UIA_HasKeyboardFocusPropertyId))
+} }
+fn child(h: HWND, name: &str) -> Option<HWND> { unsafe {
+    let mut c = FindWindowExW(Some(h), None, None, None);
+    while let Ok(x) = c { if class(x) == name { return Some(x); } if let Some(y) = child(x, name) { return Some(y); } c = FindWindowExW(Some(h), Some(x), None, None); }
+    None
+} }
 /// Whether a folder window still hears the keys after it was moved in several ways
-fn keys(s: &[RECT], mode: i32, file: &str, before: bool) { unsafe {
-    if before { let f = folder(file, &s[1]).unwrap(); let r = rect(f); click(r.left + (r.right - r.left) * 3 / 4, r.bottom - 150); PostMessageW(Some(f), WM_CLOSE, WPARAM(0), LPARAM(0)); Sleep(300); }
+fn keys(s: &[RECT], mode: i32, file: &str, how: &str) { unsafe {
     let old: Vec<isize> = tops().iter().map(|h| h.0 as isize).collect();
     let (o, m0, m1) = (old.clone(), s[0], s[1]);
     let t = std::thread::spawn(move || {
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
         let jump = |h: HWND, x: i32, y: i32| { SetWindowPos(h, None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING); };
+        let nap = || std::thread::sleep(std::time::Duration::from_micros(200));
         let from = now(); let mut said = vec![];
         loop {
             let mut h = HWND::default(); let mut new = None;
             while let Ok(n) = FindWindowExW(None, Some(h), w!("CabinetWClass"), None) { h = n; if !o.contains(&(h.0 as isize)) { new = Some(h); break; } }
             if let Some(h) = new {
-                said.push(format!("made at {}, seen {}", rect(h).left, IsWindowVisible(h).as_bool()));
-                let shown = || { while !IsWindowVisible(h).as_bool() || cloaked(h) { std::thread::sleep(std::time::Duration::from_micros(200)); } };
+                let made = now();
+                let until = |what: &dyn Fn() -> bool| { while !what() && now() - made < 5_000_000 { nap(); } (now() - made) / 1000 };
+                let there = (m1.left + 200, m1.top + 200);
                 let side = (m0.left + 200, m0.bottom.max(m1.bottom) + 64);
+                if (2..10).contains(&mode) && mode != 4 { jump(h, side.0, side.1); }
+                let shown = || IsWindowVisible(h).as_bool() && !cloaked(h);
                 match mode {
-                    1 => jump(h, m1.left + 200, m1.top + 200),
-                    2 => { jump(h, side.0, side.1); jump(h, m1.left + 200, m1.top + 200); }
-                    3 => { jump(h, side.0, side.1); shown(); jump(h, m1.left + 200, m1.top + 200); }
-                    4 => { shown(); jump(h, m1.left + 200, m1.top + 200); }
-                    5 => { while h.0 as isize != 0 && !IsWindowVisible(h).as_bool() { if on(&rect(h), &[m0, m1]) == 0 { jump(h, m1.left + 200, m1.top + 200); } std::thread::sleep(std::time::Duration::from_micros(200)); } }
+                    1 | 2 => jump(h, there.0, there.1),
+                    3 | 4 => { said.push(format!("shown {} ms", until(&shown))); jump(h, there.0, there.1); }
+                    5 => { said.push(format!("tab {} ms", until(&|| child(h, "ShellTabWindowClass").is_some()))); jump(h, there.0, there.1); }
+                    6 => { said.push(format!("view {} ms", until(&|| child(h, "SHELLDLL_DefView").is_some()))); jump(h, there.0, there.1); }
+                    7 => { said.push(format!("list {} ms", until(&|| child(h, "SHELLDLL_DefView").is_some_and(|v| child(v, "DirectUIHWND").is_some())))); jump(h, there.0, there.1); }
+                    8 => { said.push(format!("answers {} ms", { let mut r = 0; SendMessageTimeoutW(h, WM_NULL, WPARAM(0), LPARAM(0), SMTO_BLOCK, 5000, Some(&mut r)); (now() - made) / 1000 })); jump(h, there.0, there.1); }
                     _ => {}
                 }
+                said.push(format!("moved {} ms", (now() - made) / 1000));
+                said.push(format!("shown {} ms at {:?}", until(&shown), { let r = rect(h); (r.left, r.top, r.right, r.bottom) }));
                 return Some((h.0 as isize, said));
             }
             if now() - from > 8_000_000 { return None; }
-            std::thread::sleep(std::time::Duration::from_micros(100));
+            nap();
         }
     });
-    let args = HSTRING::from(format!("/n,/select,\"{file}\""));
+    let args = if how == "plain" { HSTRING::from(format!("/n,\"{}\"", file.rsplit_once('\\').unwrap().0)) } else { HSTRING::from(format!("/n,/select,\"{file}\"")) };
     ShellExecuteW(None, w!("open"), w!("explorer.exe"), &args, PCWSTR::null(), SW_SHOWNORMAL);
     let Some((h, said)) = t.join().unwrap() else { println!("KEYS {mode}: no folder"); return };
     let h = HWND(h as _);
-    Sleep(3500);
-    println!("KEYS {mode}{}: {said:?}, now on {}; {}", if before { " after a click" } else { "" }, on(&rect(h), s), info(h));
-    let enter = |what: &str| { let old = tops(); press(VK_RETURN); Sleep(2500); let new: Vec<HWND> = tops().into_iter().filter(|x| !old.contains(x) && program(*x) == "testapp.exe" && IsWindowVisible(*x).as_bool()).collect(); println!("     {what}: {}; {}", if new.is_empty() { "NOTHING" } else { "opened" }, info(h)); for n in &new { PostMessageW(Some(*n), WM_CLOSE, WPARAM(0), LPARAM(0)); } Sleep(700); };
-    enter("Enter");
-    front(h); Sleep(300); enter("Enter after bringing it to the front");
-    if let Some(w) = tops().into_iter().find(|&w| class(w) == "Shell_TrayWnd") { SetForegroundWindow(w); Sleep(400); } front(h); Sleep(400); enter("Enter after another was in front");
-    if let Some((x, y)) = place(h, "quick") { click(x, y); Sleep(700); enter("Enter after a click"); }
+    Sleep(2500);
+    println!("KEYS {mode} {how}: {said:?}, now on {}{}; {}", on(&rect(h), s), if IsZoomed(h).as_bool() { ", maximized" } else { "" }, info(h));
+    let say = |what: &str| println!("     {what}: {}", chosen(h, "quick"));
+    let enter = |what: &str| { let old = tops(); press(VK_RETURN); Sleep(1500); let new: Vec<HWND> = tops().into_iter().filter(|x| !old.contains(x) && program(*x) == "testapp.exe" && IsWindowVisible(*x).as_bool()).collect(); println!("     {what}: {}", if new.is_empty() { "NOTHING" } else { "opened" }); let any = !new.is_empty(); for n in &new { PostMessageW(Some(*n), WM_CLOSE, WPARAM(0), LPARAM(0)); } Sleep(500); front(h); any };
+    say("at first");
+    if !enter("Enter") {
+        press(VK_END); Sleep(300); say("after End");
+        press(VK_HOME); Sleep(300); say("after Home");
+        for k in [VK_Q, VK_U, VK_I] { press(k); } Sleep(1200); say("after typing its name"); enter("Enter then");
+        press(VK_TAB); Sleep(300); say("after Tab");
+    }
+    if how == "max" && !IsZoomed(h).as_bool() { ShowWindow(h, SW_MAXIMIZE); Sleep(800); }
+    if how == "last" { ShowWindow(h, SW_RESTORE); Sleep(800); }
     PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)); Sleep(800);
 } }
 
@@ -430,7 +456,7 @@ fn main() { unsafe {
             let v = p.GetValue(&windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID).unwrap();
             println!("ID {} of {}", v, title(h));
         },
-        "keys" => keys(&s, arg(2).parse().unwrap(), &arg(3), arg(4) == "click"),
+        "keys" => keys(&s, arg(2).parse().unwrap(), &arg(3), &arg(4)),
         _ => println!("flash open|teach|twins, see its first lines"),
     }
 } }

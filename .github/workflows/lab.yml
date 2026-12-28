@@ -41,9 +41,9 @@ jobs:
       matrix:
         os: [windows-2025]
         set: [keys]
-        app: [firefox]
-        with: ["", "-Bar ./lab/RustyBar.exe"]
-        screens: ["-W 1920 -H 1080 -Scales 100,150", "-W 1920 -H 1080 -Scales 150,175"]
+        app: [firefox, chrome]
+        with: [""]
+        screens: ["-W 1920 -H 1080 -Scales 100,150"]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
