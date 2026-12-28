@@ -41,11 +41,12 @@ jobs:
       matrix:
         os: [windows-2025]
         set: [twins]
-        app: [edge]
-        with: ["", "-Bar ./lab/RustyBar.exe"]
+        app: [firefox, chrome, edge, code]
         screens: ["-W 3840 -H 2160 -Scales 150,175"]
         include:
-          - { os: windows-11-arm, set: twins, app: firefox, with: "" }
+          - { os: windows-11-arm, set: files, screens: "-W 3840 -H 2160 -Scales 150,175" }
+          - { os: windows-2025, set: files, screens: "-W 3840 -H 2160 -Scales 150,175" }
+          - { os: windows-2025, set: own, screens: "-W 3840 -H 2160 -Scales 150,175" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -64,10 +65,10 @@ jobs:
         run: ./lab/examples/quick.exe --test-threads=1
       - name: Flash
         shell: powershell
-        run: ./test/windows/flash.ps1 -Set ${{ matrix.set }} -App ${{ matrix.app }} ${{ matrix.with }} -Tools ./lab/examples ${{ matrix.rules && format('-Rules {0}', matrix.rules) }}
+        run: ./test/windows/flash.ps1 -Set ${{ matrix.set }} ${{ matrix.app && format('-App {0}', matrix.app) }} -Bar ./lab/RustyBar.exe -Tools ./lab/examples ${{ matrix.rules && format('-Rules {0}', matrix.rules) }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
-          name: pictures-${{ matrix.os }}-${{ matrix.app }}${{ matrix.screens && '-scaled' }}
+          name: pictures-${{ matrix.os }}-${{ matrix.set }}${{ matrix.app && format('-{0}', matrix.app) }}${{ matrix.screens && '-scaled' }}
           path: ${{ runner.temp }}/shots
           retention-days: 3

@@ -101,8 +101,6 @@ if ($Set -eq 'twins') {
         $i++; $how, $state = -split $r; & $flash twins $name $(if ($how -eq 'bar') { 'Paper' } elseif ($how -eq 'desktop') { "$desk\f$i.lnk" } else { "C:\lab\f$i.lnk" }) $how 1 5000 "p$i-" "$App $r" "$state"; if ($i -lt 5) { shot "twins-$App-$i" }
     }
 }
-if ($App -eq 'firefox') { Start-Process $exe '-private-window C:\lab\one.txt'; Start-Sleep 6; & $flash ids firefox.exe }
-if ($App -eq 'chrome') { Start-Process $exe "$with --incognito C:\lab\one.txt"; Start-Sleep 6; & $flash ids chrome.exe }
 foreach ($a in $runs) {
     $n = "$($a[0]) $($a[1])"
     if ($a[1] -ne 'none') { & $flash teach "C:\lab\$($a[0])" 0 $a[1] $n 5000 }

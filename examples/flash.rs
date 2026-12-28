@@ -160,17 +160,24 @@ fn folder(file: &str, screen: &RECT) -> Option<HWND> { unsafe {
     } }
     println!("no folder window for {dir}"); None
 } }
-fn place(h: HWND, name: &str) -> Option<(i32, i32)> { unsafe { // where that file is in the folder window
+fn item(h: HWND, name: &str) -> Option<IUIAutomationElement> { unsafe { // that file in the folder window
     let a: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
     for _ in 0..20 {
         let e = a.ElementFromHandle(h).ok()?;
         for n in [name, name.rsplit_once('.').map_or(name, |x| x.0)] {
             let c = a.CreateAndCondition(&a.CreatePropertyCondition(UIA_NamePropertyId, &VARIANT::from(BSTR::from(n))).ok()?, &a.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_ListItemControlTypeId.0)).ok()?).ok()?;
-            if let Ok(i) = e.FindFirst(TreeScope_Descendants, &c) { if let Ok(r) = i.CurrentBoundingRectangle() { if r.right > r.left { i.SetFocus(); return Some((r.left + (r.right - r.left).min(120) / 2, (r.top + r.bottom) / 2)); } } }
+            if let Ok(i) = e.FindFirst(TreeScope_Descendants, &c) { if i.CurrentBoundingRectangle().is_ok_and(|r| r.right > r.left) { return Some(i); } }
         }
         Sleep(200);
     }
     None
+} }
+fn place(h: HWND, name: &str) -> Option<(i32, i32)> { let r = unsafe { item(h, name)?.CurrentBoundingRectangle() }.ok()?; Some((r.left + (r.right - r.left).min(120) / 2, (r.top + r.bottom) / 2)) }
+/// Selects that file, for Enter. The folder opens with it selected, but Explorer can lose that when the window comes to a monitor with another scaling before it is shown.
+fn select(h: HWND, name: &str) { unsafe {
+    let done = item(h, name).is_some_and(|i| { i.SetFocus(); i.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId).is_ok_and(|p| p.Select().is_ok()) });
+    if !done { println!("{name} cannot be selected"); }
+    Sleep(300);
 } }
 /// Where a button of a bar is
 fn button(h: HWND, name: &str) -> Option<(i32, i32)> { unsafe {
@@ -250,10 +257,9 @@ fn twins(s: &[RECT], app: &str, file: &str, how: &str, ms: u32, word: &str, name
     let Some(f) = from else { println!("{name}: nothing to open it from"); return };
     if how == "click" || how == "enter" { front(f); Sleep(500); }
     let short = file.rsplit('\\').next().unwrap();
-    let at = if how == "bar" { button(f, short).or_else(|| button(f, &title(two[1]))) } else if how == "link" { Some((s[1].left + 300, s[1].top + 400)) } else { place(f, short).filter(|_| how != "enter") }; // the keys go to the file from there
+    let at = if how == "bar" { button(f, short).or_else(|| button(f, &title(two[1]))) } else if how == "link" { Some((s[1].left + 300, s[1].top + 400)) } else if how == "enter" { select(f, short); None } else { place(f, short) };
     if let Some((x, y)) = at { uncovered(x, y); }
     if how != "enter" && at.is_none() { println!("{name}: the file is not there"); }
-    if let Ok(a) = CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER) { if let Ok(e) = a.GetFocusedElement() { println!("      the keys go to {:?} {:?} of {:?}, in front {} {}", e.CurrentName(), e.CurrentClassName(), e.CurrentControlType(), program(GetForegroundWindow()), class(GetForegroundWindow())); } }
     let was = two.map(|h| (rect(h), on(&rect(h), s), IsIconic(h).as_bool()));
     let (stop, said) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(Vec::<(i64, String)>::new())));
     let t = { let (stop, said, app, word) = (stop.clone(), said.clone(), app.to_string(), word.to_string()); let two = two.map(|h| h.0 as isize); std::thread::spawn(move || {
@@ -323,7 +329,8 @@ fn main() { unsafe {
             let Some(f) = from else { println!("{name}: nothing to open it from"); return };
             let r = rect(f);
             if how == "click" || how == "enter" { uncovered((r.left + r.right) / 2, (r.top + r.bottom) / 2); front(f); Sleep(300); }
-            let at = match how.as_str() { "bar" => button(f, &file), "enter" => None, _ => place(f, file.rsplit('\\').next().unwrap()) };
+            let short = file.rsplit('\\').next().unwrap();
+            let at = match how.as_str() { "bar" => button(f, &file), "enter" => { select(f, short); None } _ => place(f, short) };
             if let (Some((x, y)), false) = (at, how == "click") { uncovered(x, y); }
             if how != "enter" && at.is_none() { println!("{name}: the file is not in the folder window"); }
             let (stop, seen, drawn) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(Vec::<Seen>::new())), Arc::new(Mutex::new(Vec::<Drawn>::new())));
@@ -373,11 +380,6 @@ fn main() { unsafe {
             closeNew(&all);
         }
         "twins" => twins(&s, &arg(2), &arg(3), &arg(4), arg(6).parse().unwrap_or(6000), &arg(7), &arg(8), &arg(9)),
-        "ids" => for h in windowsOf(&arg(2)) { // TEMPORARY
-            let p: windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore = windows::Win32::UI::Shell::PropertiesSystem::SHGetPropertyStoreForWindow(h).unwrap();
-            let v = p.GetValue(&windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID).unwrap();
-            println!("ID {} of {}", v, title(h));
-        },
         _ => println!("flash open|teach|twins, see its first lines"),
     }
 } }
