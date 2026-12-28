@@ -763,7 +763,10 @@ pub fn moversReady() {
         m.all += 1;
         m.idle += 1; // it will be in a moment
         std::thread::spawn(|| {
-            unsafe { let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL); } // a program that starts keeps all processors busy; this sleeps nearly always
+            unsafe {
+                let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL); // a program that starts keeps all processors busy; this sleeps nearly always
+                let _ = IsGUIThread(true); // the first call that has to do with windows takes longer
+            }
             let mut m = moversNow();
             loop {
                 if let Some(job) = m.jobs.pop_front() {

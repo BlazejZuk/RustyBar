@@ -54,9 +54,11 @@ fn look(h: HWND, moved: bool, since: Instant) {
     let who = Who::of(h);
     let thread = unsafe { GetWindowThreadProcessId(h, None) };
     let mut last = HMONITOR::default();
-    for keys in [false, true] {
-        lookFor(h, keys);
-        lap(if keys { "look2" } else { "look" }); // DEBUG
+    // First with what is known: the last look at the mouse was a few milliseconds ago. Then with another one, and only if need be with one at all the keys.
+    for look in 0..3 {
+        if look > 0 { lookFor(look == 2); }
+        wasNotThere(h);
+        lap("look"); // DEBUG
         let Some(s) = momentLast().map(|s| s.fresher(h)) else { return };
         if !s.isNew(h) { break; } // the bars were faster
         let home = s.home(&who);
@@ -70,7 +72,7 @@ fn look(h: HWND, moved: bool, since: Instant) {
             lap("keep"); // DEBUG
         }
         { let (t, w, m) = (s.tell(h), home.why, home.mon.0 as usize); let c = className(h).to_string(); logLater(move || format!("{t} | {c} -> {m:x} {w}")); } // DEBUG
-        if !s.byKey(&home) { break; }
+        if look == 1 && !s.byKey(&home) { break; }
     }
     { let l = g_laps.lock().unwrap().1.clone(); logLater(move || format!("LAPS{l}")); } // DEBUG
     if last.0.is_null() { return; }
@@ -177,7 +179,7 @@ pub fn doorOpen() {
             }
             let often = watch() && !clock.0.is_null() && SetWaitableTimer(clock, &-5000, 0, None, None, false).is_ok(); // half a millisecond
             let wait = lookPause();
-            if wait != INFINITE && looked.elapsed() >= Duration::from_millis(wait as u64) { looked = Instant::now(); lookQuick(); }
+            if wait != INFINITE && looked.elapsed() >= Duration::from_millis(wait as u64) { looked = Instant::now(); lookFor(false); }
             MsgWaitForMultipleObjects(if often { Some(std::slice::from_ref(&clock)) } else { None }, false, wait, QS_ALLINPUT);
         }
     });

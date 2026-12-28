@@ -5,10 +5,12 @@
 use rb::common::*;
 use std::sync::OnceLock;
 use windows::Win32::Foundation::SYSTEMTIME;
+use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 
 /// Settings go to an empty folder instead of those of the person who runs the tests. Call it first in each test that reads or writes any.
 fn ownFolder() -> &'static std::path::Path {
     static DIR: OnceLock<std::path::PathBuf> = OnceLock::new();
+    unsafe { let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); } // like the program, for the threads that it starts
     DIR.get_or_init(|| {
         let dir = std::env::temp_dir().join("RustyBar quick tests");
         let _ = std::fs::remove_dir_all(&dir); // of the last time
@@ -170,7 +172,6 @@ fn everySettingIsExplained() {
 fn aWindowThatIsNotShownYetMovesUnseen() {
     ownFolder();
     use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CLOAK};
-    use windows::Win32::UI::HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
     unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         if m == WM_DPICHANGED { // as apps do: the size that Windows suggests
             let r = *(lp.0 as *const RECT);
@@ -189,7 +190,6 @@ fn aWindowThatIsNotShownYetMovesUnseen() {
     fn open(x: i32, y: i32, cloaked: bool, maximized: bool) -> (HWND, std::thread::JoinHandle<()>) {
         let (tell, told) = std::sync::mpsc::channel();
         let thread = std::thread::spawn(move || unsafe {
-            SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             let h = CreateWindowExW(Default::default(), windows::core::w!("RustyBar.Test.Unseen"), windows::core::w!("unseen"), WS_OVERLAPPEDWINDOW, x, y, 800, 600, None, None, None, None).unwrap();
             if cloaked {
                 let on = windows::core::BOOL(1);
@@ -204,7 +204,6 @@ fn aWindowThatIsNotShownYetMovesUnseen() {
         (HWND(told.recv().unwrap() as *mut _), thread)
     }
     unsafe {
-        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let mut all: Vec<HMONITOR> = Vec::new();
         let _ = EnumDisplayMonitors(None, None, Some(one), LPARAM(&mut all as *mut _ as isize));
         if all.len() < 2 { return; }
@@ -256,6 +255,7 @@ fn aWindowThatIsNotShownYetMovesUnseen() {
 /// Where a window waits that is on its way: out of sight, also when it grows, and still counted to its monitor
 #[test]
 fn aWindowOnItsWayCannotBeSeen() {
+    ownFolder();
     unsafe extern "system" fn one(m: HMONITOR, _: HDC, _: *mut RECT, l: LPARAM) -> windows::core::BOOL { (*(l.0 as *mut Vec<HMONITOR>)).push(m); true.into() }
     unsafe {
         let mut all: Vec<HMONITOR> = Vec::new();
@@ -278,7 +278,6 @@ fn aWindowOnItsWayCannotBeSeen() {
 #[test]
 fn theWindowOfABusyProgramLeavesAtOnce() {
     use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
-    use windows::Win32::UI::HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
     unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         if m == WM_APP { std::thread::sleep(std::time::Duration::from_millis(wp.0 as u64)); }
         if m == WM_DESTROY { PostQuitMessage(0); }
@@ -289,7 +288,6 @@ fn theWindowOfABusyProgramLeavesAtOnce() {
     let pause = |ms| std::thread::sleep(std::time::Duration::from_millis(ms));
     unsafe {
         if GetProcAddress(GetModuleHandleW(windows::core::w!("ntdll.dll")).unwrap(), windows::core::s!("wine_get_version")).is_some() { return; }
-        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let mut all: Vec<HMONITOR> = Vec::new();
         let _ = EnumDisplayMonitors(None, None, Some(one), LPARAM(&mut all as *mut _ as isize));
         if all.len() < 2 { return; }
@@ -300,7 +298,6 @@ fn theWindowOfABusyProgramLeavesAtOnce() {
             let (tell, told) = std::sync::mpsc::channel();
             let (x, y) = (mi.rcWork.left + 200, mi.rcWork.top + 150);
             let thread = std::thread::spawn(move || {
-                SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
                 let h = CreateWindowExW(WS_EX_NOACTIVATE, windows::core::w!("RustyBar.Test.Busy"), windows::core::w!("busy"), WS_OVERLAPPEDWINDOW | WS_VISIBLE, x, y, 800, 600, None, None, None, None).unwrap();
                 tell.send(h.0 as isize).unwrap();
                 let mut m = MSG::default();

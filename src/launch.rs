@@ -3,7 +3,7 @@
 //! dependable way to ask for that, so RustyBar watches for the new window and
 //! moves it if it turns up on the wrong monitor.
 use crate::common::*;
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::{atomic::{AtomicU32, Ordering::Relaxed}, Arc};
 use std::ops::Bound::{Excluded, Unbounded};
 use windows::core::BOOL;
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
@@ -28,12 +28,12 @@ pub fn windowOf(k: usize) -> HWND { HWND(k as *mut _) }
 /// (door.rs) has to decide while the bars are busy, and takes the newest one. Both decide with the same functions.
 #[derive(Clone)]
 pub struct Moment {
-    knowing: bool, known: BTreeSet<usize>,
-    waiting: Vec<Waiting>,
+    knowing: bool, known: Arc<BTreeSet<usize>>,
+    waiting: Arc<Sent<Vec<Waiting>>>,
     asked: Asked,
     fronts: [HWND; 2], folderAt: u64,
-    rules: Rules, homes: Vec<ChoiceRow>, last: Vec<ChoiceRow>,
-    windows: Vec<(HWND, App, u64)>, // with when it was used
+    rules: Rules, homes: Arc<Vec<ChoiceRow>>, last: Arc<Vec<ChoiceRow>>,
+    windows: Arc<Sent<Vec<(HWND, App, u64)>>>, // with when it was used
 }
 // All of it is copies; the handles in it are numbers to Windows, good in any thread
 unsafe impl Send for Moment {}
@@ -63,19 +63,19 @@ pub struct Home { pub mon: HMONITOR, pub why: &'static str, pub size: i32, pub l
 #[derive(Clone, Copy)]
 struct Act { at: u64, mon: HMONITOR, mouse: bool }
 static g_acts: Shared<Vec<Act>> = Shared::new(Vec::new()); // the last ones: a program that needs long for its window was asked for by one of those before it started
-static g_moment: std::sync::Mutex<Option<std::sync::Arc<Moment>>> = std::sync::Mutex::new(None);
+static g_moment: std::sync::Mutex<Option<Arc<Moment>>> = std::sync::Mutex::new(None);
 /// The newest one that the bars made, for the thread at the door
-pub fn momentLast() -> Option<std::sync::Arc<Moment>> { g_moment.lock().unwrap_or_else(|e| e.into_inner()).clone() }
+pub fn momentLast() -> Option<Arc<Moment>> { g_moment.lock().unwrap_or_else(|e| e.into_inner()).clone() }
 /// Something of that has changed
 pub fn momentTell() { moment(); }
 /// As it is now; only for the thread of the bars
-pub fn moment() -> std::sync::Arc<Moment> {
-    let waiting = g_launches.get().iter().map(|l| Waiting { id: l.id, owner: l.owner, pid: l.pid, app: l.app.clone(), mon: l.mon, size: l.size, deadline: l.deadline, before: l.before.clone() }).collect();
+pub fn moment() -> Arc<Moment> {
+    let waiting = Arc::new(Sent(g_launches.get().iter().map(|l| Waiting { id: l.id, owner: l.owner, pid: l.pid, app: l.app.clone(), mon: l.mon, size: l.size, deadline: l.deadline, before: l.before.clone() }).collect::<Vec<_>>()));
     let (homes, last) = choicesNow();
-    let p = std::sync::Arc::new(Moment {
-        knowing: g_knowing.v(), known: g_known.copy(), waiting, asked: askedNow(),
-        fronts: g_fronts.v(), folderAt: g_folderAt.v(), rules: g_rules.v(), homes, last,
-        windows: g_windows.all().iter().map(|w| (w.hwnd, w.app.clone(), w.used)).collect(),
+    let p = Arc::new(Moment {
+        knowing: g_knowing.v(), known: Arc::new(g_known.copy()), waiting, asked: askedNow(),
+        fronts: g_fronts.v(), folderAt: g_folderAt.v(), rules: g_rules.v(), homes: Arc::new(homes), last: Arc::new(last),
+        windows: Arc::new(Sent(g_windows.all().iter().map(|w| (w.hwnd, w.app.clone(), w.used)).collect())),
     });
     *g_moment.lock().unwrap_or_else(|e| e.into_inner()) = Some(p.clone());
     p
@@ -645,7 +645,7 @@ impl Moment {
     fn withOthers(&self, new: &Who) -> HMONITOR { // where its window is that was used last
         let mut m = NO_MONITOR;
         let mut last = 0u64;
-        for (w, app, used) in &self.windows {
+        for (w, app, used) in self.windows.0.iter() {
             if *w != new.h && unsafe { IsWindow(Some(*w)).as_bool() } && (m.0.is_null() || *used > last) && sameApp(new.app(), app) { m = monitorOf(*w); last = *used; }
         }
         m
@@ -727,7 +727,7 @@ impl Moment {
         let h = new.h;
         let (now, pid) = (ticks(), pidOf(h));
         // Once it is here, another copy of the same app that somebody else starts is not ours.
-        self.waiting.iter().rev().filter(|l| now <= l.deadline && !l.before.contains(&key(h)))
+        self.waiting.0.iter().rev().filter(|l| now <= l.deadline && !l.before.contains(&key(h)))
             .find(|l| (if l.owner != 0 { pid == l.owner || startedBy(pid, l.owner) } else { sameApp(&l.app, new.app()) }) || startedBy(pid, l.pid))
     }
     /// Where a window belongs that was not started from a bar, why, and the size its app always gets
@@ -882,23 +882,16 @@ fn lookAgain(new: HWND) {
 /// The same for the thread at the door
 pub static g_laps: std::sync::Mutex<(Option<std::time::Instant>, String)> = std::sync::Mutex::new((None, String::new())); // DEBUG
 pub fn lap(n: &str) { let mut l = g_laps.lock().unwrap(); let t = std::time::Instant::now(); if n.is_empty() { *l = (Some(t), String::new()); return; } if let Some(o) = l.0 { let d = (t - o).as_micros(); if d >= 20 { l.1 += &format!(" {n} {d}"); } l.0 = Some(std::time::Instant::now()); } } // DEBUG
-pub fn lookFor(new: HWND, keys: bool) {
+/// The door looks, with what the bars know
+pub fn lookFor(keys: bool) {
     let Some(p) = momentLast() else { return };
-    let open = || p.windows.iter().filter(|w| unsafe { IsWindowVisible(w.0) }.as_bool()).map(|w| key(w.0)).collect(); // the bars list only those that can be seen, and this is quick
-    lap("lookfor"); // DEBUG
+    let open = || p.windows.0.iter().filter(|w| unsafe { IsWindowVisible(w.0) }.as_bool()).map(|w| key(w.0)).collect(); // the bars list only those that can be seen, and this is quick
     lookAround(p.fronts, &|h| p.known.contains(&key(h)), &open, keys);
-    lap("rest"); // DEBUG
-    wasNotThere(new);
-}
-/// Only the mouse and Enter, without a new window
-pub fn lookQuick() {
-    let Some(p) = momentLast() else { return };
-    let open = || p.windows.iter().filter(|w| unsafe { IsWindowVisible(w.0) }.as_bool()).map(|w| key(w.0)).collect();
-    lookAround(p.fronts, &|h| p.known.contains(&key(h)), &open, false);
 }
 /// A full screen with nothing around it
 pub fn isGame(f: HWND) -> bool { !hasTitleBar(f) && fills(f) && isAppWindow(f, false) }
-fn wasNotThere(new: HWND) {
+/// A window that has just come was not there when something was clicked, even if the bars have noticed that only now
+pub fn wasNotThere(new: HWND) {
     g_startBefore.change(|s| s.remove(&key(new)));
     g_iconBefore.change(|s| s.remove(&key(new)));
 }
