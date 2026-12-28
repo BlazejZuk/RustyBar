@@ -58,18 +58,22 @@ fn main() { unsafe {
             while GetMessageW(&mut m, None, 0, 0).0 > 0 { DispatchMessageW(&m); }
         }
         "answers" => {
-            let bar = FindWindowW(wz!("RustyBar.Bar"), None).unwrap_or_default();
+            // A posted message waits in the same line as a click; sent ones would get through while the bars wait for somebody.
+            let main = FindWindowW(wz!("RustyBar.Main"), None).unwrap_or_default();
+            let (ask, file) = (RegisterWindowMessageW(wz!("RustyBar.Report")), std::env::var("RUSTYBAR_HOME").unwrap() + "\\report.txt");
             let (t, mut most, mut held, mut n) = (seconds(), 0f64, 0f64, 0);
             while seconds() - t < num(2) {
+                let _ = std::fs::remove_file(&file);
                 let s = seconds();
-                SendMessageTimeoutW(bar, WM_NULL, WPARAM(0), LPARAM(0), SMTO_BLOCK, 20000, None);
+                let _ = PostMessageW(Some(main), ask, WPARAM(0), LPARAM(0));
+                while !std::path::Path::new(&file).exists() && seconds() - s < 60.0 { Sleep(3); }
                 let d = seconds() - s;
-                if d > 0.05 { println!("  after {:.1} s: no answer for {:.0} ms", s - t, d * 1000.0); held += d; }
+                if d > 0.1 { println!("  after {:.1} s: no answer for {:.0} ms", s - t, d * 1000.0); held += d; }
                 most = most.max(d);
                 n += 1;
-                Sleep(5);
+                Sleep(20);
             }
-            println!("bar {:x}: asked {n} times, longest {:.0} ms, silent for {:.1} s of {:.1}", bar.0 as usize, most * 1000.0, held, num(2));
+            println!("bars {:x}: asked {n} times, longest {:.0} ms, silent for {:.1} s of {:.1}", main.0 as usize, most * 1000.0, held, num(2));
         }
         "icon" => {
             let h = made(Some(windowProc), "Icon", WS_POPUP, 0, 0);
