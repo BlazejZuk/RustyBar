@@ -574,6 +574,10 @@ impl Moment {
     /// Many apps stay loaded when their window is closed and show the same one again. It was not there when the icon was used, so it counts as new.
     pub fn cameBack(&self, h: HWND) -> bool { ticks() <= self.asked.icon.to && self.known.contains(&key(h)) && !self.asked.iconBefore.contains(&key(h)) }
     pub fn insists(&self) -> i32 { self.rules.insist }
+    pub fn tell(&self, h: HWND) -> String { // DEBUG
+        let (n, i, pid) = (ticks(), self.asked.icon, pidOf(h));
+        format!("DEBUG pid {pid} born -{} icon mon {:?} from -{} to {} pid {} until {} folder {:?} | acts {:?} | fronts {:?} | start {:?} until {} | pulling {}", n as i64 - startOf(pid) as i64, i.mon.0, n as i64 - i.from as i64, i.to as i64 - n as i64, i.pid, i.until as i64 - n as i64, i.folder.0, self.asked.acts.iter().rev().take(4).map(|a| (n - a.at, a.mon.0)).collect::<Vec<_>>(), self.fronts.map(|f| className(f).to_string()), self.asked.start.0, self.asked.startUntil as i64 - n as i64, self.pulling())
+    }
     /// With what has happened since: the bars can be busy
     pub fn fresher(&self, new: HWND) -> Moment {
         let mut p = Moment { asked: askedNow(), ..self.clone() };

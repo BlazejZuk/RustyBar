@@ -46,6 +46,7 @@ fn look(h: HWND, moved: bool, since: Instant) {
     let Some(s) = momentLast().map(|s| s.fresher(h)) else { return };
     if !s.isNew(h) { return; } // the bars were faster
     let home = s.home(&Who::of(h));
+    { let (t, w, m) = (s.tell(h), home.why, home.mon.0 as usize); let c = className(h).to_string(); logLater(move || format!("{t} | {c} -> {m:x} {w}")); } // DEBUG
     if home.mon.0.is_null() { return; }
     let thread = unsafe { GetWindowThreadProcessId(h, None) };
     say(h, Some(home));
