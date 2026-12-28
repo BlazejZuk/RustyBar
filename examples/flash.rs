@@ -79,13 +79,14 @@ struct Seen { h: isize, name: String, class: String, steps: Vec<(i64, State)>, c
 fn watch(old: Vec<isize>, seen: Arc<Mutex<Vec<Seen>>>, stop: Arc<AtomicBool>) { unsafe {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
     let was: BTreeMap<isize, State> = old.iter().map(|&h| (h, stateOf(HWND(h as _)))).collect();
-    let mut last = 0;
+    let (mut last, mut round) = (0, 0);
     let mut all: Vec<HWND> = vec![];
     while !stop.load(SeqCst) {
         let n = now();
-        if n - last > 1000 { all = tops(); last = n; } // the list costs more than looking at single windows
+        if n - last > 1000 { all = tops(); last = n; round += 1; } // the list costs more than looking at single windows
         for &h in &all {
             let k = h.0 as isize;
+            if round % 20 != 0 && was.contains_key(&k) { continue; } // hundreds, and new ones are what matters
             let mut v = seen.lock().unwrap();
             let i = v.iter().position(|s| s.h == k);
             if i.is_none() && was.contains_key(&k) && { let s = stateOf(h); let o: &State = &was[&k]; (s.visible && !s.cloaked) == (o.visible && !o.cloaked) && s.r == o.r } { continue; }
@@ -95,7 +96,7 @@ fn watch(old: Vec<isize>, seen: Arc<Mutex<Vec<Seen>>>, stop: Arc<AtomicBool>) { 
             if v[i].steps.last().map(|x| &x.1) != Some(&s) { v[i].steps.push((now(), s)); }
             if !v[i].counts { v[i].counts = counts(h); }
         }
-        std::thread::sleep(std::time::Duration::from_micros(200));
+        std::thread::sleep(std::time::Duration::from_micros(100));
     }
 } }
 
@@ -103,6 +104,12 @@ fn watch(old: Vec<isize>, seen: Arc<Mutex<Vec<Seen>>>, stop: Arc<AtomicBool>) { 
 fn send(i: &[INPUT]) { unsafe { SendInput(i, size_of::<INPUT>() as i32); } }
 fn press(k: VIRTUAL_KEY) { for f in [KEYBD_EVENT_FLAGS(0), KEYEVENTF_KEYUP] { let mut i = INPUT { r#type: INPUT_KEYBOARD, ..Default::default() }; i.Anonymous.ki.wVk = k; i.Anonymous.ki.dwFlags = f; send(&[i]); unsafe { Sleep(30); } } }
 fn mouse(f: MOUSE_EVENT_FLAGS) { let mut i = INPUT { r#type: INPUT_MOUSE, ..Default::default() }; i.Anonymous.mi.dwFlags = f; send(&[i]); }
+/// A new Windows wants to be set up first, on all of the screen
+fn uncovered(x: i32, y: i32) { unsafe { for _ in 0..5 {
+    let h = GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT);
+    if class(h) != "UserOOBEWindowClass" { return; }
+    println!("the setup of Windows was in the way: {:?}", ShowWindow(h, SW_HIDE)); Sleep(300);
+} } }
 fn doubleClick(x: i32, y: i32) { unsafe { SetCursorPos(x, y); Sleep(120); mouse(MOUSEEVENTF_LEFTDOWN); Sleep(40); mouse(MOUSEEVENTF_LEFTUP); Sleep(90); mouse(MOUSEEVENTF_LEFTDOWN); Sleep(70); mouse(MOUSEEVENTF_LEFTUP); } }
 fn front(h: HWND) { unsafe { for _ in 0..10 { let mut i = INPUT { r#type: INPUT_MOUSE, ..Default::default() }; i.Anonymous.mi.dwFlags = MOUSEEVENTF_MOVE; send(&[i]); SetForegroundWindow(h); Sleep(60); if GetForegroundWindow() == h { return; } press(VK_MENU); } } }
 /// A folder window with that file selected, in the middle of the monitor
@@ -144,7 +151,6 @@ fn main() { unsafe {
     CoInitializeEx(None, COINIT_APARTMENTTHREADED);
     let a: Vec<String> = std::env::args().collect();
     let s = screens();
-    for h in tops() { if class(h) == "UserOOBEWindowClass" { ShowWindowAsync(h, SW_HIDE); } } // a new Windows wants to be set up, on all of the screen
     let arg = |i: usize| a.get(i).cloned().unwrap_or_default();
     match arg(1).as_str() {
         "teach" => {
@@ -163,6 +169,7 @@ fn main() { unsafe {
             let (file, how, right, ms, name) = (arg(2), arg(3), arg(4).parse::<usize>().unwrap(), arg(5).parse::<u32>().unwrap(), arg(6));
             let all = tops();
             let Some(f) = folder(&file, &s[right]) else { return };
+            let r = rect(f); uncovered((r.left + r.right) / 2, (r.top + r.bottom) / 2); front(f); Sleep(300);
             let at = if how == "click" { place(f, file.rsplit('\\').next().unwrap()) } else { None };
             if how == "click" && at.is_none() { println!("{name}: the file is not in the folder window"); }
             let (stop, seen, drawn) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(Vec::<Seen>::new())), Arc::new(Mutex::new(Vec::<Drawn>::new())));
@@ -198,6 +205,8 @@ fn main() { unsafe {
             let d = drawn.lock().unwrap();
             let big: Vec<_> = d.iter().filter(|x| x.screen != right && x.at >= from && x.r.right - x.r.left >= 200 && x.r.bottom - x.r.top >= 100).collect();
             let mut times: Vec<i64> = big.iter().map(|x| x.at).collect(); times.dedup();
+            let shown = wrongs.iter().map(|(a, b, r)| big.iter().filter(|x| x.at >= *a && x.at <= *b + 20000 && x.r.left < r.right && x.r.right > r.left && x.r.right - x.r.left < s[x.screen].right - s[x.screen].left).count()).sum::<usize>();
+            if !wrongs.is_empty() { println!("      {name}: drawn {shown} times where it does not belong"); }
             println!("      {name}: {} pictures of the wrong monitor changed{}; {} of the right one", times.len(), times.first().map_or(String::new(), |a| format!(" from {} to {}, first {:?}", ms(*a), ms(*times.last().unwrap()), { let r = big[0].r; (r.left, r.top, r.right, r.bottom) })), d.iter().filter(|x| x.screen == right && x.at >= from).count());
             closeNew(&all);
         }

@@ -41,7 +41,12 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-2025, windows-11-arm]
-        set: [own, code, files]
+        set: [own, code, files, apps]
+        screens: [""]
+        include:
+          - { os: windows-2025, set: own, screens: "-W 3840 -H 2160 -Scales 150,175" }
+          - { os: windows-2025, set: code, screens: "-W 3840 -H 2160 -Scales 150,175" }
+          - { os: windows-11-arm, set: files, screens: "-W 3840 -H 2160 -Scales 150,175" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -53,13 +58,13 @@ jobs:
       - name: Two monitors
         shell: powershell
         env: { GH_TOKEN: "${{ github.token }}" }
-        run: ./test/windows/second.ps1
+        run: ./test/windows/second.ps1 ${{ matrix.screens }}
       - name: Flash
         shell: powershell
         run: ./test/windows/flash.ps1 -Set ${{ matrix.set }} -Bar ./lab/RustyBar.exe -Tools ./lab/examples
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: pictures-${{ matrix.os }}-${{ matrix.set }}
+          name: pictures-${{ matrix.os }}-${{ matrix.set }}${{ matrix.screens && '-scaled' }}
           path: ${{ runner.temp }}/shots
           retention-days: 3

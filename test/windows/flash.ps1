@@ -1,5 +1,5 @@
 # Opens real programs and files from a folder on the right monitor, after they were last on the left one, and tells whether they showed there first.
-#   flash.ps1 -Set code|files|own -Bar path: which ones, and with which RustyBar (none: without)
+#   flash.ps1 -Set own|code|files|apps -Bar path: which ones, and with which RustyBar (none: without)
 param([string]$Set = 'own', [string]$Bar = '', [string]$Rules = '', [string]$Tools = './lab/debug/examples')
 $ErrorActionPreference = 'Continue'; $ProgressPreference = 'SilentlyContinue' # downloads take ten times as long with it
 $flash = (Resolve-Path "$Tools/flash.exe").Path; $own = (Resolve-Path "$Tools/testapp.exe").Path
@@ -26,6 +26,11 @@ switch ($Set) {
         link 'paint' 'mspaint.exe' ''; link 'calc' 'calc.exe' ''; link 'registry' 'C:\Windows\regedit.exe' ''; link 'charmap' 'charmap.exe' ''
         "[InternetShortcut]`r`nURL=ms-settings:display" | Set-Content C:\lab\settings.url
         $runs = @('note.txt', 'normal'), @('note.txt', 'max'), @('picture.png', 'max'), @('sound.wav', 'normal'), @('page.html', 'normal'), @('paper.pdf', 'max'), @('batch.bat', 'normal'), @('paint.lnk', 'normal'), @('calc.lnk', 'normal'), @('charmap.lnk', 'normal'), @('settings.url', 'normal')
+    }
+    'apps' { # what else the machines have, and Windows' own
+        foreach ($a in @('chrome', "$env:ProgramFiles\Google\Chrome\Application\chrome.exe", '--no-first-run --no-default-browser-check --user-data-dir=C:\chromedata'), @('firefox', "$env:ProgramFiles\Mozilla Firefox\firefox.exe", '-no-remote'), @('edge', "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", '--no-first-run --user-data-dir=C:\edgedata'), @('git', "$env:ProgramFiles\Git\cmd\git-gui.exe", ''), @('info', 'msinfo32.exe', ''), @('power', 'powershell.exe', ''), @('tasks', 'taskmgr.exe', ''), @('console', 'mmc.exe', ''), @('wordpad', 'write.exe', '')) {
+            if ($a[1] -notmatch '\\' -or (Test-Path $a[1])) { link $a[0] $a[1] $a[2]; $runs += , @("$($a[0]).lnk", 'normal') } else { Write-Host "no $($a[0]) here" }
+        }
     }
     'own' {
         # stand-ins for each way in which a program can show its window

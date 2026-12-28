@@ -1,6 +1,7 @@
 # Gives a Windows machine without screens two of them, side by side, for the tests that need real Windows. Only for machines that are
 # thrown away afterwards, as those of GitHub are: it installs the Virtual Display Driver (MIT, https://github.com/VirtualDrivers/Virtual-Display-Driver).
-param([int]$Count = 2, [int]$Hz = 60)
+#   second.ps1 -W 3840 -H 2160 -Scales 150,175: their size, and the scaling of the left and the right one
+param([int]$Count = 2, [int]$W = 1920, [int]$H = 1080, [int]$Hz = 60, [int[]]$Scales = @())
 $ErrorActionPreference = 'Stop'
 $at = Join-Path $env:RUNNER_TEMP 'vdd'; New-Item -ItemType Directory -Force $at | Out-Null
 $arm = $env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:RUNNER_ARCH -eq 'ARM64'
@@ -59,11 +60,29 @@ public static class Vdd {
     if (off != "" && n > 1) { var m = new Mode(); m.size = (short)Marshal.SizeOf(typeof(Mode)); m.fields = 0x20 | 0x80000 | 0x100000; s += off + " off: " + ChangeDisplaySettingsExW(off, ref m, IntPtr.Zero, 0x10000000 | 1, IntPtr.Zero) + "\n"; }
     return s + "all: " + ChangeDisplaySettingsExW(null, IntPtr.Zero, IntPtr.Zero, 0, IntPtr.Zero) + "\n";
   }
+  // ---- the scaling, in percent. There is no documented call for it; this is what the Settings app does
+  [DllImport("user32")] static extern int GetDisplayConfigBufferSizes(int f, out int paths, out int modes);
+  [DllImport("user32")] static extern int QueryDisplayConfig(int f, ref int paths, byte[] p, ref int modes, byte[] m, IntPtr x);
+  [DllImport("user32")] static extern int DisplayConfigGetDeviceInfo(byte[] b);
+  [DllImport("user32")] static extern int DisplayConfigSetDeviceInfo(byte[] b);
+  static byte[] Ask(int what, int size, byte[] paths, int i) { var b = new byte[size]; BitConverter.GetBytes(what).CopyTo(b, 0); BitConverter.GetBytes(size).CopyTo(b, 4); Array.Copy(paths, i * 72, b, 8, 12); return b; }
+  public static string Scale(int[] want) {
+    var all = new[] { 100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500 }; int n, m; GetDisplayConfigBufferSizes(2, out n, out m); var p = new byte[n * 72]; var q = new byte[m * 64]; QueryDisplayConfig(2, ref n, p, ref m, q, IntPtr.Zero);
+    var names = new System.Collections.Generic.SortedDictionary<string, int>(); for (int i = 0; i < n; i++) { var b = Ask(1, 84, p, i); DisplayConfigGetDeviceInfo(b); names[System.Text.Encoding.Unicode.GetString(b, 20, 64).TrimEnd('\0')] = i; }
+    var s = ""; int k = 0; foreach (var o in names) {
+      if (k >= want.Length) break;
+      var g = Ask(-3, 32, p, o.Value); DisplayConfigGetDeviceInfo(g); int least = BitConverter.ToInt32(g, 20);
+      var t = Ask(-4, 24, p, o.Value); BitConverter.GetBytes(Array.IndexOf(all, want[k]) + least).CopyTo(t, 20);
+      s += o.Key + " " + want[k++] + " %: " + DisplayConfigSetDeviceInfo(t) + "\n";
+    }
+    return s;
+  }
 }
 '@
 [Vdd]::Install($inf, 'Root\MttVDD')
 for ($i = 0; $i -lt 20; $i++) { Start-Sleep 1; if (([Vdd]::List() -split "`n" | Where-Object { $_ -match 'Virtual Display|MttVDD' }).Count -ge $Count) { break } }
 Write-Host ([Vdd]::List())
-Write-Host ([Vdd]::Arrange(1920, 1080, $Hz)); Start-Sleep 3
+Write-Host ([Vdd]::Arrange($W, $H, $Hz)); Start-Sleep 3
+if ($Scales) { Write-Host ([Vdd]::Scale($Scales)); Start-Sleep 3 }
 Write-Host ([Vdd]::List())
 Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Screen]::AllScreens | ForEach-Object { Write-Host "$($_.DeviceName) $($_.Bounds) work $($_.WorkingArea) $($_.Primary)" }
