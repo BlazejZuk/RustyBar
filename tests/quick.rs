@@ -331,7 +331,7 @@ fn aDriveThatDoesNotAnswerHoldsUpNobody() {
     assert_eq!(name(askShell(&w("c"), slow(900))), "later");
     assert_eq!(name(askShell(&w("c"), slow(900))), "later"); // asked only once
     for i in 0..3 { assert_eq!(name(askShell(&ws!("d{}", i), slow(700))), "later"); } // and nobody waits for the next ones
-    assert!(start.elapsed() < Duration::from_millis(500), "{:?}", start.elapsed());
+    assert!(start.elapsed() < Duration::from_millis(300), "{:?}", start.elapsed()); // they wait 0.15 seconds at most, all together
     std::thread::sleep(Duration::from_millis(1300)); // all four at the same time
     let mut all: Vec<String> = asked().into_iter().map(|(k, a)| format!("{k}: {}", name(Some(a)))).collect();
     all.sort();
