@@ -1,0 +1,56 @@
+# Tries on real Windows with two monitors what holds the bars up.
+name: Trial
+on:
+  push:
+    branches: [claude/approach-audit]
+permissions:
+  contents: read
+concurrency:
+  group: trial-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: never
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: trial-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.sha }}
+          restore-keys: trial-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
+      - run: rustup toolchain install --no-self-update
+      - run: cargo build --release --bin RustyBar --example trial
+      - run: mkdir bin; copy target\release\RustyBar.exe bin; copy target\release\examples\trial.exe bin
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bin
+          path: bin
+          retention-days: 1
+  try:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with: { name: bin, path: bin }
+      - name: Two monitors
+        shell: powershell
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: ./test/windows/second.ps1
+      - name: Trial
+        shell: powershell
+        run: ./test/windows/trial.ps1 -Bar bin\RustyBar.exe -Name now
