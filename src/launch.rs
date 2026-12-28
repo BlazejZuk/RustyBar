@@ -162,10 +162,16 @@ fn iconLeft() { let i = g_icon.v(); g_icon.set(Icon { to: min(i.to, ticks()), ..
 fn startOf(pid: u32) -> u64 {
     unsafe {
         let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return 0 };
+        let at = startedAt(p);
+        let _ = CloseHandle(p);
+        at
+    }
+}
+pub fn startedAt(p: HANDLE) -> u64 {
+    unsafe {
         let (mut t, mut x) = (FILETIME::default(), [FILETIME::default(); 3]);
         let [a, b, c] = &mut x;
         let ok = GetProcessTimes(p, &mut t, a, b, c).is_ok();
-        let _ = CloseHandle(p);
         let ms = |t: FILETIME| ((t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64) / 10000;
         if ok { ticks().saturating_sub(ms(GetSystemTimeAsFileTime()).saturating_sub(ms(t))) } else { 0 }
     }
@@ -194,7 +200,7 @@ fn iconBrings(h: HWND) {
         if GetAncestor(WindowFromPoint(p), GA_ROOT) == h { return; }
     }
     if !idOf(i.mon).is_some_and(|id| g_designs.get().of(&id).bring != 0) { return; }
-    place(h, m, "shows something from a folder", -1);
+    if !oneMoreOn(h, m) { place(h, m, "shows something from a folder", -1); }
     iconOpened(h, &appOf(h));
 }
 // Windows that have been seen. An app's own monitor counts only for new ones: later a window
@@ -211,6 +217,27 @@ fn appWindowsNow() -> BTreeSet<usize> {
     }
     unsafe { let _ = EnumWindows(Some(one), LPARAM(&mut s as *mut BTreeSet<usize> as isize)); }
     s
+}
+
+/// All windows, the one in front first
+fn inOrder() -> Vec<HWND> {
+    let mut v: Vec<HWND> = Vec::new();
+    unsafe extern "system" fn one(h: HWND, p: LPARAM) -> BOOL { (*(p.0 as *mut Vec<HWND>)).push(h); TRUE }
+    unsafe { let _ = EnumWindows(Some(one), LPARAM(&mut v as *mut Vec<HWND> as isize)); }
+    v
+}
+/// A window as apps have for their files and pages
+fn canShow(h: HWND) -> bool {
+    let (style, ex) = unsafe { (GetWindowLongPtrW(h, GWL_STYLE) as u32, GetWindowLongPtrW(h, GWL_EXSTYLE) as u32) };
+    style & WS_MAXIMIZEBOX.0 != 0 && style & WS_DISABLED.0 == 0 && ex & WS_EX_TOPMOST.0 == 0 && isAppWindow(h, false)
+}
+/// Whether its program has another window on that monitor. Then what was opened belongs into that one, and to move this one with all that is in it
+/// would be wrong as well.
+fn oneMoreOn(h: HWND, mon: HMONITOR) -> bool {
+    let app = appOf(h);
+    let more = !ownWindows(&app) && g_windows.all().iter().any(|w| w.hwnd != h && w.mon == mon && sameApp(&app, &w.app) && canShow(w.hwnd) && pidOf(w.hwnd) == pidOf(h));
+    if more { logf!("{} stays on the {}: it has a window on the {} already", baseName(&app.target), monitorLabel(monitorOf(h), true), monitorLabel(mon, true)); }
+    more
 }
 
 /// The program that started it, 0: not to be found out. A number can belong to another program by now, which is then younger.
@@ -301,6 +328,7 @@ pub fn launchApp(a: &App, mon: HMONITOR, owner: Option<&App>, files: Option<&[WS
     // Registered first: a fast app can show its window before ShellExecute returns.
     g_launches.get().push(l);
     momentTell();
+    whichWake();
     if startIsOpen() { closeStart(); } // it would keep the new window from coming to the front
     claimInput();
     // Windows can take a while to start something, and the bars should keep moving meanwhile.
@@ -585,7 +613,7 @@ fn dialogShown(h: HWND) {
 }
 
 // ---- where a new window belongs ------------------------------------------------
-fn pidOf(h: HWND) -> u32 { let mut pid = 0u32; unsafe { GetWindowThreadProcessId(h, Some(&mut pid)); } pid }
+pub fn pidOf(h: HWND) -> u32 { let mut pid = 0u32; unsafe { GetWindowThreadProcessId(h, Some(&mut pid)); } pid }
 /// A new window and its app. All about an app takes a while to find out, its program is known at once.
 pub struct Who { h: HWND, app: std::cell::OnceCell<App>, exe: std::cell::OnceCell<WString> }
 impl Who {
@@ -747,6 +775,24 @@ impl Moment {
         let m = self.byItself(new);
         to(m, if !m.0.is_null() { "opened by itself" } else { "has a place of its own" }, rule.place)
     }
+    /// The windows of an app that can show what is opened, the one used last first and minimized ones at the end. Not its small windows, such as a video
+    /// that stays in front of everything, nor the private ones of Firefox, which have an ID of their own: it shows no file in them.
+    pub fn windowsOf(&self, app: &App) -> Vec<HWND> {
+        let mut v: Vec<HWND> = self.windows.0.iter().filter(|w| sameApp(app, &w.1) && canShow(w.0) && lower(&w.1.aumid).find("private", 0) == NPOS).map(|w| w.0).collect();
+        if v.len() < 2 { return v; }
+        let order = inOrder();
+        v.sort_by_key(|&h| (unsafe { IsIconic(h) }.as_bool(), order.iter().position(|&o| o == h)));
+        v
+    }
+    /// Whether that program was started by the one of the window: many have several that belong together
+    pub fn isPartOf(&self, pid: u32, h: HWND) -> bool { startedBy(pid, pidOf(h)) }
+    /// Where something belongs that an app is about to show in one of its windows. A new window would come there.
+    /// pid: the copy that hands it over
+    pub fn homeOfFile(&self, app: App, pid: u32) -> HMONITOR {
+        let ours = parentOf(pid) == unsafe { GetCurrentProcessId() }; // started a moment ago, and Windows has not said yet which one it is
+        if let Some(l) = self.waiting.0.iter().rev().find(|l| startedBy(pid, l.pid) || (ours && l.pid == 0 && sameApp(&l.app, &app))) { return l.mon; }
+        self.homeOf(&Who { h: NO_WINDOW, app: app.into(), exe: Default::default() }, true).mon
+    }
     /// The same for every window that has just come: one of an app from a bar, a dialog, or any other
     pub fn home(&self, new: &Who) -> Home {
         let h = new.h;
@@ -905,6 +951,7 @@ fn acted(press: bool, f: HWND) {
         if all.len() >= 24 { all.remove(0); }
         all.push(a);
     });
+    whichWake();
 }
 /// What a look at the mouse and the keyboard keeps for the next one: whether a button and Enter were down, when the desktop was pressed, the other keys
 /// from: where the button went down; drags: it was moved since
@@ -939,7 +986,7 @@ fn lookAround(fronts: [HWND; 2], known: &dyn Fn(HWND) -> bool, open: &dyn Fn() -
         if press { (look.from, look.drags) = ((p.x, p.y), false); }
         // What is dragged opens where it is dropped, as a tab that is pulled out of its window, and no longer in the folder that it comes from.
         if !look.drags && ((p.x - look.from.0).abs() > 10 || (p.y - look.from.1).abs() > 10) { look.drags = true; iconLeft(); }
-        if look.drags { g_acts.change(|all| if let Some(a) = all.last_mut().filter(|a| a.mouse) { (a.at, a.mon) = (ticks(), withMouse()); }); }
+        if look.drags { whichWake(); g_acts.change(|all| if let Some(a) = all.last_mut().filter(|a| a.mouse) { (a.at, a.mon) = (ticks(), withMouse()); }); }
     }
     look.was = down;
     let key_ = unsafe { GetAsyncKeyState(VK_RETURN.0 as i32) } as u16;
@@ -1008,7 +1055,7 @@ pub fn launchDesktopTick() {
     if !other || !openedFromDesktop(fg) { return; }
     let m = if g_rules.v().desktop == 1 { mainMonitor() } else { g_startMon.v() };
     g_startMon.set(NO_MONITOR);
-    place(fg, m, "shows something from the desktop", -1);
+    if !oneMoreOn(fg, m) { place(fg, m, "shows something from the desktop", -1); }
 }
 
 pub fn fills(h: HWND) -> bool { // the whole monitor, as a full screen does
@@ -1056,7 +1103,7 @@ pub fn launchTick() {
     }
     for (id, app) in &asked { if sameApp(app, &appOf(fg)) { isThere(*id, fg, now); } }
     for (existing, mon) in bring {
-        if !mon.0.is_null() && unsafe { IsWindow(Some(existing)).as_bool() } && monitorOf(existing) != mon { place(existing, mon, "already open", -1); }
+        if !mon.0.is_null() && unsafe { IsWindow(Some(existing)).as_bool() } && monitorOf(existing) != mon && !oneMoreOn(existing, mon) { place(existing, mon, "already open", -1); }
     }
     g_launches.get().retain(|l| {
         if now < l.deadline { return true; }
@@ -1194,10 +1241,16 @@ fn wakeWindow(h: HWND) {
     unsafe {
         if !IsIconic(h).as_bool() { g_waking.set((NO_WINDOW, 0)); return; }
         if g_waking.v().0 == h && ticks() < g_waking.v().1 + 2000 { return; }
+        let asked = wakeUp(h);
+        g_waking.set(if asked { (h, ticks()) } else { (NO_WINDOW, 0) });
+    }
+}
+/// The same from any thread, and only once. Whether it was asked: not a window with administrator rights
+pub fn wakeUp(h: HWND) -> bool {
+    unsafe {
         let mut wp = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
         let most = GetWindowPlacement(h, &mut wp).is_ok() && wp.flags.0 & WPF_RESTORETOMAXIMIZED.0 != 0;
-        let asked = ShowWindowAsync(h, if most { SW_SHOWMAXIMIZED } else { SW_RESTORE }).as_bool(); // not for a window with administrator rights
-        g_waking.set(if asked { (h, ticks()) } else { (NO_WINDOW, 0) });
+        IsIconic(h).as_bool() && ShowWindowAsync(h, if most { SW_SHOWMAXIMIZED } else { SW_RESTORE }).as_bool()
     }
 }
 pub fn activateWindow(h: HWND) {

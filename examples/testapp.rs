@@ -10,6 +10,8 @@
 //   stays: cannot be minimized, as programs with administrator rights cannot by us
 //   hold: nobody else can read or write that file for three seconds, as when a virus scanner has it
 //   jump: moves itself back to x,y after that long, like apps that restore their old position
+//   tabs: as browsers do, a second copy hands over what it was started with and ends, after the delay. With "new" the first one opens a window for it, otherwise
+//   the window of its own that was used last shows it: it takes that title.
 //   single: a second copy only brings the first one's window forward
 #![windows_subsystem = "windows"]
 #![allow(non_snake_case, non_upper_case_globals, unused_must_use)]
@@ -64,6 +66,21 @@ fn dragFile() {
 static heard: G<WString> = G::new(WString::new());
 fn has(h: HWND, n: &str) -> bool { unsafe { !GetPropW(h, &w(n).h()).0.is_null() } }
 fn addTray(h: HWND) { trayMsg(h, NIM_ADD, "Tray tip", 0); trayMsg(h, NIM_SETVERSION, "", 4); }
+static usedLast: G<HWND> = G::new(HWND(std::ptr::null_mut()));
+/// What a second copy hands over: a title, and a place for a new window
+unsafe extern "system" fn tabs(h: HWND, m: u32, wp: WPARAM, l: LPARAM) -> LRESULT {
+    if m != WM_COPYDATA { return DefWindowProcW(h, m, wp, l); }
+    let c = &*(l.0 as *const COPYDATASTRUCT);
+    let t = PCWSTR(c.lpData as *const u16);
+    if c.dwData != 0 {
+        let n = CreateWindowExW(WINDOW_EX_STYLE(0), &w("TestApp").h(), t, WS_OVERLAPPEDWINDOW | WS_VISIBLE, (c.dwData >> 16) as i32, (c.dwData & 0xFFFF) as i32, 400, 300, None, None, None, None).unwrap_or_default();
+        SetForegroundWindow(n);
+    } else {
+        let to = usedLast.v();
+        SetWindowTextW(to, t); if IsIconic(to).as_bool() { ShowWindow(to, SW_RESTORE); } SetForegroundWindow(to);
+    }
+    LRESULT(1)
+}
 static dyes: G<Vec<(u32, u32)>> = G::new(vec![]); // when, and which colour
 static quietly: G<bool> = G::new(false);
 unsafe fn dye(h: HWND) {
@@ -74,6 +91,7 @@ unsafe fn dye(h: HWND) {
     if let Some(n) = dyes.get().first() { SetTimer(Some(h), 4, n.0, None); }
 }
 unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, l: LPARAM) -> LRESULT {
+    if m == WM_ACTIVATE && wp.0 & 0xFFFF != 0 { usedLast.set(h); }
     static created: L<u32> = L::new(|| unsafe { RegisterWindowMessageW(&w("TaskbarCreated").h()) });
     if m == *created.get() && has(h, "tray") { addTray(h); }
     if m == WM_APP + 9 {   // report clicks in the title so the test can read them
@@ -142,6 +160,17 @@ unsafe fn wWinMain() -> i32 {
     }
     if single { if let Ok(o) = FindWindowW(&cls.h(), &title.h()) { ShowWindow(o, SW_RESTORE); SetForegroundWindow(o); return 0; } }
     Sleep(delay as u32);
+    let me = std::env::current_exe().unwrap(); let me = w("TestTabs ") + &w(me.file_name().unwrap().to_str().unwrap());
+    if argv.iter().any(|a| *a == "tabs") {
+        if let Ok(o) = FindWindowW(&w("TestTabs").h(), &me.h()) {
+            let t = title.h(); let new = argv.iter().any(|a| *a == "new");
+            let c = COPYDATASTRUCT { dwData: if new { (X.v() as usize) << 16 | Y.v() as usize } else { 0 }, cbData: (title.size() as u32 + 1) * 2, lpData: PCWSTR::from_raw(t.as_ptr()).0 as *mut _ };
+            AllowSetForegroundWindow(ASFW_ANY); SendMessageW(o, WM_COPYDATA, None, Some(LPARAM(&c as *const _ as isize)));
+            return 0;
+        }
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(tabs), hInstance: inst, lpszClassName: windows::core::w!("TestTabs"), ..Default::default() });
+        CreateWindowExW(WINDOW_EX_STYLE(0), &w("TestTabs").h(), &me.h(), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst), None);
+    }
     let name = cls.z();
     let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: inst, lpszClassName: PCWSTR(name.as_ptr()),
         hbrBackground: CreateSolidBrush(COLORREF(70 | 110 << 8 | 160 << 16)), hIcon: icon(IDI_INFORMATION), hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), ..Default::default() };

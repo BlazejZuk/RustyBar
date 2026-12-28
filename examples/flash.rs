@@ -6,6 +6,9 @@
 //   flash open NAME bar 1 6000 NAME         a click on the button of that name on the bar of that monitor
 //   flash open FILE desktop 1 6000 NAME     a double click on its icon on the desktop of that monitor; it has to be on the desktop already
 //   flash teach FILE 0 max|normal|big NAME  opens it plainly, puts its window on monitor 0 and closes it, so that the app remembers that place
+//   flash twins APP.exe FILE by|enter|desktop|bar|link 1 6000 WORD NAME [normal|max|min]
+//     Two windows of that program are open already. One is put on each monitor, the left one is used last, and then FILE is opened on monitor 1.
+//     Tells in which of them it is (WORD comes into the title then) and whether one was moved. The last one: how the right window lies there before
 #![allow(non_snake_case, non_upper_case_globals, unused_must_use)]
 use std::collections::BTreeMap;
 use std::sync::{atomic::{AtomicBool, Ordering::SeqCst}, Arc, Mutex};
@@ -142,14 +145,14 @@ fn uncovered(x: i32, y: i32) { unsafe { for _ in 0..5 {
 } } }
 fn doubleClick(x: i32, y: i32) { unsafe { SetCursorPos(x, y); Sleep(120); mouse(MOUSEEVENTF_LEFTDOWN); Sleep(40); mouse(MOUSEEVENTF_LEFTUP); Sleep(90); mouse(MOUSEEVENTF_LEFTDOWN); Sleep(70); mouse(MOUSEEVENTF_LEFTUP); } }
 fn click(x: i32, y: i32) { unsafe { SetCursorPos(x, y); Sleep(500); mouse(MOUSEEVENTF_LEFTDOWN); Sleep(60); mouse(MOUSEEVENTF_LEFTUP); } }
-fn front(h: HWND) { unsafe { for _ in 0..10 { let mut i = INPUT { r#type: INPUT_MOUSE, ..Default::default() }; i.Anonymous.mi.dwFlags = MOUSEEVENTF_MOVE; send(&[i]); SetForegroundWindow(h); Sleep(60); if GetForegroundWindow() == h { return; } press(VK_MENU); } } }
+fn front(h: HWND) { unsafe { for _ in 0..10 { let mut i = INPUT { r#type: INPUT_MOUSE, ..Default::default() }; i.Anonymous.mi.dwFlags = MOUSEEVENTF_MOVE; send(&[i]); SetForegroundWindow(h); for _ in 0..8 { Sleep(40); if GetForegroundWindow() == h { return; } } press(VK_MENU); } } } // Alt opens the menu of a window that comes to the front late
 /// A folder window with that file selected, in the middle of the monitor
 fn folder(file: &str, screen: &RECT) -> Option<HWND> { unsafe {
     let old = tops();
     let (dir, args) = (file.rsplit_once('\\').unwrap().0, HSTRING::from(format!("/n,/select,\"{file}\"")));
     ShellExecuteW(None, w!("open"), w!("explorer.exe"), &args, PCWSTR::null(), SW_SHOWNORMAL);
     for _ in 0..200 { Sleep(50); if let Some(&h) = tops().iter().find(|h| !old.contains(h) && class(**h) == "CabinetWClass" && IsWindowVisible(**h).as_bool() && !cloaked(**h)) {
-        Sleep(1500);
+        Sleep(2800); // for that long RustyBar keeps it where it opened
         let (w, t) = (screen.right - screen.left, screen.bottom - screen.top);
         ShowWindow(h, SW_RESTORE);
         SetWindowPos(h, None, screen.left + w / 8, screen.top + t / 8, w * 3 / 4, t * 5 / 8, SWP_NOZORDER);
@@ -157,17 +160,24 @@ fn folder(file: &str, screen: &RECT) -> Option<HWND> { unsafe {
     } }
     println!("no folder window for {dir}"); None
 } }
-fn place(h: HWND, name: &str) -> Option<(i32, i32)> { unsafe { // where that file is in the folder window
+fn item(h: HWND, name: &str) -> Option<IUIAutomationElement> { unsafe { // that file in the folder window
     let a: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
     for _ in 0..20 {
         let e = a.ElementFromHandle(h).ok()?;
         for n in [name, name.rsplit_once('.').map_or(name, |x| x.0)] {
             let c = a.CreateAndCondition(&a.CreatePropertyCondition(UIA_NamePropertyId, &VARIANT::from(BSTR::from(n))).ok()?, &a.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_ListItemControlTypeId.0)).ok()?).ok()?;
-            if let Ok(i) = e.FindFirst(TreeScope_Descendants, &c) { if let Ok(r) = i.CurrentBoundingRectangle() { if r.right > r.left { return Some((r.left + (r.right - r.left).min(120) / 2, (r.top + r.bottom) / 2)); } } }
+            if let Ok(i) = e.FindFirst(TreeScope_Descendants, &c) { if i.CurrentBoundingRectangle().is_ok_and(|r| r.right > r.left) { return Some(i); } }
         }
         Sleep(200);
     }
     None
+} }
+fn place(h: HWND, name: &str) -> Option<(i32, i32)> { let r = unsafe { item(h, name)?.CurrentBoundingRectangle() }.ok()?; Some((r.left + (r.right - r.left).min(120) / 2, (r.top + r.bottom) / 2)) }
+/// Selects that file, for Enter. The folder opens with it selected, but Explorer can lose that when the window comes to a monitor with another scaling before it is shown.
+fn select(h: HWND, name: &str) { unsafe {
+    let done = item(h, name).is_some_and(|i| { i.SetFocus(); i.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId).is_ok_and(|p| p.Select().is_ok()) });
+    if !done { println!("{name} cannot be selected"); }
+    Sleep(300);
 } }
 /// Where a button of a bar is
 fn button(h: HWND, name: &str) -> Option<(i32, i32)> { unsafe {
@@ -185,10 +195,13 @@ fn desktop(screen: &RECT) -> Option<HWND> { unsafe {
     for h in tops() { if IsWindowVisible(h).as_bool() && !cloaked(h) && counts(h) && GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_MINIMIZEBOX.0 != 0 && !IsIconic(h).as_bool() { ShowWindow(h, SW_MINIMIZE); } }
     let mut view = HWND::default();
     for h in tops() { if let Ok(v) = FindWindowExW(Some(h), None, w!("SHELLDLL_DefView"), None) { view = v; } }
+    icons(view, screen)
+} }
+fn icons(view: HWND, screen: &RECT) -> Option<HWND> { unsafe {
     let list = FindWindowExW(Some(view), None, w!("SysListView32"), None).ok()?;
     let (n, o) = (SendMessageW(list, 0x1004, None, None).0, rect(list)); // LVM_GETITEMCOUNT
     for i in 0..n {
-        let (x, y) = (screen.left - o.left + 200 + (i as i32 % 8) * 160, screen.top - o.top + 200 + (i as i32 / 8) * 200);
+        let (x, y) = (screen.left - o.left + 100 + (i as i32 % 5) * 160, screen.top - o.top + 100 + (i as i32 / 5) * 160);
         SendMessageW(list, 0x100F, Some(WPARAM(i as usize)), Some(LPARAM((x & 0xFFFF | y << 16) as isize))); // LVM_SETITEMPOSITION
     }
     Sleep(500);
@@ -201,6 +214,90 @@ fn closeNew(old: &[HWND]) { unsafe { for _ in 0..3 {
     if !any { return; } Sleep(1200);
 } } }
 fn shell(file: &str) { let f = HSTRING::from(file); unsafe { ShellExecuteW(None, w!("open"), &f, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL); } }
+
+// ---- a program that is running gets something to open
+windows_core::link!("ntdll.dll" "system" fn NtQueryInformationProcess(p: HANDLE, what: i32, info: *mut core::ffi::c_void, size: u32, got: *mut u32) -> i32);
+fn title(h: HWND) -> String { let mut t = [0u16; 300]; let n = unsafe { GetWindowTextW(h, &mut t) }; String::from_utf16_lossy(&t[..n as usize]) }
+fn programs() -> Vec<u32> { let (mut v, mut n) = (vec![0u32; 4096], 0u32); unsafe { windows::Win32::System::ProcessStatus::EnumProcesses(v.as_mut_ptr(), 16384, &mut n); } v.truncate(n as usize / 4); v }
+/// Its name, when it was started, by which other one, with what
+fn about(pid: u32) -> Option<(String, i64, u32, String, HANDLE)> { unsafe {
+    let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE, false, pid).ok()?;
+    let (mut b, mut n) = ([0u16; 600], 600);
+    QueryFullProcessImageNameW(p, PROCESS_NAME_FORMAT(0), windows::core::PWSTR(b.as_mut_ptr()), &mut n);
+    let name = String::from_utf16_lossy(&b[..n as usize]).rsplit('\\').next().unwrap_or("").to_lowercase();
+    let (mut t, mut x) = (FILETIME::default(), [FILETIME::default(); 3]); let [e, k, u] = &mut x;
+    GetProcessTimes(p, &mut t, e, k, u);
+    let l = |t: FILETIME| ((t.dwHighDateTime as i64) << 32 | t.dwLowDateTime as i64) / 10;
+    let born = now() - (l(windows::Win32::System::SystemInformation::GetSystemTimePreciseAsFileTime()) - l(t));
+    let mut i = [0usize; 6]; NtQueryInformationProcess(p, 0, i.as_mut_ptr() as _, 48, std::ptr::null_mut());
+    let mut c = vec![0usize; 4096]; let ok = NtQueryInformationProcess(p, 60, c.as_mut_ptr() as _, 32768, std::ptr::null_mut()) >= 0; // ProcessCommandLineInformation
+    let line = if ok { let u = &*(c.as_ptr() as *const UNICODE_STRING); if u.Buffer.0.is_null() { String::new() } else { String::from_utf16_lossy(std::slice::from_raw_parts(u.Buffer.0, u.Length as usize / 2)) } } else { "?".into() };
+    Some((name, born, i[5] as u32, line, p))
+} }
+/// The windows of a program that a person would call windows
+fn windowsOf(app: &str) -> Vec<HWND> { tops().into_iter().filter(|&h| unsafe { IsWindowVisible(h) }.as_bool() && !cloaked(h) && (counts(h) || unsafe { IsIconic(h) }.as_bool()) && unsafe { GetWindowTextLengthW(h) } > 0 && program(h) == app).collect() }
+fn twins(s: &[RECT], app: &str, file: &str, how: &str, ms: u32, word: &str, name: &str, state: &str) { unsafe {
+    let mut two = windowsOf(app);
+    if two.len() < 2 { println!("{name}: {} windows of {app}, two are needed", two.len()); return; }
+    two.sort_by_key(|h| h.0 as isize); // the same ones left and right each time
+    let two = [two[0], two[1]];
+    for (i, h) in two.into_iter().enumerate() {
+        ShowWindow(h, SW_RESTORE); Sleep(300);
+        let (m, w) = (s[i], s[i].right - s[i].left);
+        SetWindowPos(h, None, m.left + w / 2, m.top + 60, w * 2 / 5, (m.bottom - m.top) * 2 / 3, SWP_NOZORDER); Sleep(300);
+    }
+    if state == "max" { ShowWindow(two[1], SW_MAXIMIZE); }
+    front(two[1]); Sleep(500);
+    if state == "min" { ShowWindow(two[1], SW_MINIMIZE); Sleep(500); }
+    let from = if how == "desktop" { let mut v = HWND::default(); for h in tops() { if let Ok(x) = FindWindowExW(Some(h), None, w!("SHELLDLL_DefView"), None) { v = x; } } front(two[0]); Sleep(500); icons(v, &s[1]) }
+        else if how == "link" { // a window of another program, which has the app open something when it is clicked
+            let h = tops().into_iter().find(|&h| title(h) == "Other"); if let Some(h) = h { SetWindowPos(h, None, s[1].left + 80, s[1].top + 200, 600, 400, SWP_NOZORDER); front(two[0]); front(h); } Sleep(500); h }
+        else if how == "bar" { front(two[0]); tops().into_iter().find(|&h| class(h) == "RustyBar.Bar" && on(&rect(h), s) == 1) }
+        else { let f = folder(file, &s[1]); front(two[0]); Sleep(700); f };
+    let Some(f) = from else { println!("{name}: nothing to open it from"); return };
+    if how == "click" || how == "enter" { front(f); Sleep(500); }
+    let short = file.rsplit('\\').next().unwrap();
+    let at = if how == "bar" { button(f, short).or_else(|| button(f, &title(two[1]))) } else if how == "link" { Some((s[1].left + 300, s[1].top + 400)) } else if how == "enter" { select(f, short); None } else { place(f, short) };
+    if let Some((x, y)) = at { uncovered(x, y); }
+    if how != "enter" && at.is_none() { println!("{name}: the file is not there"); }
+    let was = two.map(|h| (rect(h), on(&rect(h), s), IsIconic(h).as_bool()));
+    let (stop, said) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(Vec::<(i64, String)>::new())));
+    let t = { let (stop, said, app, word) = (stop.clone(), said.clone(), app.to_string(), word.to_string()); let two = two.map(|h| h.0 as isize); std::thread::spawn(move || {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+        let mut known: std::collections::BTreeSet<u32> = programs().into_iter().collect();
+        let (mut living, mut titles, mut fg): (Vec<(u32, HANDLE)>, _, _) = (vec![], two.map(|h| title(HWND(h as _))), GetForegroundWindow());
+        let who = |h: HWND| two.iter().position(|&k| k == h.0 as isize).map_or_else(|| format!("{} {}", program(h), class(h)), |i| ["the LEFT one", "the RIGHT one"][i].into());
+        while !stop.load(SeqCst) {
+            for pid in programs() { if known.insert(pid) { if let Some((n, born, by, line, p)) = about(pid) {
+                if n == app || !["conhost.exe", "svchost.exe"].contains(&n.as_str()) { said.lock().unwrap().push((born, format!("{n} {pid} started by {by} {}: {}", about(by).map_or("?".into(), |b| b.0), line.chars().take(230).collect::<String>()))); }
+                if n == app { living.push((pid, p)); } else { CloseHandle(p); }
+            } } }
+            living.retain(|(pid, p)| { let over = WaitForSingleObject(*p, 0) == WAIT_OBJECT_0; if over { said.lock().unwrap().push((now(), format!("{pid} ended"))); CloseHandle(*p); } !over });
+            for i in 0..2 { let x = title(HWND(two[i] as _)); if x != titles[i] { said.lock().unwrap().push((now(), format!("{} has another title{}", who(HWND(two[i] as _)), if x.contains(&word) { ", the file" } else { "" }))); titles[i] = x; } }
+            let f = GetForegroundWindow(); if f != fg { fg = f; said.lock().unwrap().push((now(), format!("in front: {}", who(f)))); }
+            Sleep(1);
+        }
+    }) };
+    Sleep(300);
+    let from = now();
+    if let Some((x, y)) = at { match how { // on a bar the middle button opens one more
+        "bar" => { SetCursorPos(x, y); Sleep(500); PRESSED.store(now(), SeqCst); mouse(MOUSEEVENTF_MIDDLEDOWN); Sleep(60); mouse(MOUSEEVENTF_MIDDLEUP); }
+        "link" => { click(x, y); shell(file); }
+        _ => doubleClick(x, y),
+    } } else { press(VK_RETURN); }
+    Sleep(ms); stop.store(true, SeqCst); t.join();
+    let is = two.map(|h| (rect(h), on(&rect(h), s), IsIconic(h).as_bool()));
+    let has = two.map(|h| title(h).contains(word));
+    let others: Vec<i32> = windowsOf(app).into_iter().filter(|h| !two.contains(h)).map(|h| on(&rect(h), s)).collect();
+    let moved: Vec<String> = (0..2).filter(|&i| is[i].1 != was[i].1 && !(is[i].2 || was[i].2)).map(|i| format!("the {} window went to monitor {}", ["left", "right"][i], is[i].1)).collect();
+    let good = has[1] && !has[0] && moved.is_empty() && others.is_empty() && !is[1].2;
+    println!("{} {name}: the file is in {}{}{}", if good { "RIGHT" } else { "WRONG" }, match has { [true, true] => "both windows", [true, false] => "the left window", [false, true] => "the right window", _ => "neither" },
+        if moved.is_empty() { String::new() } else { format!("; {}", moved.join(", ")) }, if others.is_empty() { String::new() } else { format!("; new windows on {others:?}") });
+    if std::env::var("STEPS").is_ok() || !good { let mut v = said.lock().unwrap().clone(); v.sort_by_key(|x| x.0); let p = PRESSED.load(SeqCst); for (t, x) in v { println!("      {:>8.1} {x}", (t - p) as f64 / 1000.0); } println!("      before {was:?}, after {is:?}, asked at {:.1}", (from - p) as f64 / 1000.0); }
+    if how == "click" || how == "enter" { PostMessageW(Some(f), WM_CLOSE, WPARAM(0), LPARAM(0)); Sleep(500); }
+    for h in windowsOf(app) { if !two.contains(&h) { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)); } }
+    Sleep(500);
+} }
 
 fn main() { unsafe {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -232,7 +329,8 @@ fn main() { unsafe {
             let Some(f) = from else { println!("{name}: nothing to open it from"); return };
             let r = rect(f);
             if how == "click" || how == "enter" { uncovered((r.left + r.right) / 2, (r.top + r.bottom) / 2); front(f); Sleep(300); }
-            let at = match how.as_str() { "bar" => button(f, &file), "enter" => None, _ => place(f, file.rsplit('\\').next().unwrap()) };
+            let short = file.rsplit('\\').next().unwrap();
+            let at = match how.as_str() { "bar" => button(f, &file), "enter" => { select(f, short); None } _ => place(f, short) };
             if let (Some((x, y)), false) = (at, how == "click") { uncovered(x, y); }
             if how != "enter" && at.is_none() { println!("{name}: the file is not in the folder window"); }
             let (stop, seen, drawn) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(Vec::<Seen>::new())), Arc::new(Mutex::new(Vec::<Drawn>::new())));
@@ -281,6 +379,7 @@ fn main() { unsafe {
             println!("      {name}: {} pictures of the wrong monitor changed{}; {} of the right one", times.len(), times.first().map_or(String::new(), |a| format!(" from {} to {}, first {:?}", ms(*a), ms(*times.last().unwrap()), { let r = big[0].r; (r.left, r.top, r.right, r.bottom) })), d.iter().filter(|x| x.screen == right && x.at >= from).count());
             closeNew(&all);
         }
-        _ => println!("flash open|teach, see its first lines"),
+        "twins" => twins(&s, &arg(2), &arg(3), &arg(4), arg(6).parse().unwrap_or(6000), &arg(7), &arg(8), &arg(9)),
+        _ => println!("flash open|teach|twins, see its first lines"),
     }
 } }

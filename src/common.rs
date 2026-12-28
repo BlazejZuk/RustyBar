@@ -13,12 +13,12 @@ pub use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub use crate::{access::*, apps::*, ask::*, bar::*, boxes::*, calendar::*, canvas::*, clicks::*, config::*, copies::*, custom::*, design::*, designer::*, door::*, drop::*, effects::*, ending::*, files::*, follow::*, frames::*,
     jumplist::*, lang::*, launch::*, app::*, media::*, mixer::*, motion::*, notes::*, notify::*, oldname::*, own::*, panel::*, peek::*, pictures::*, places::*, popup::*, preview::*, render::*, rules::*,
-    shell::*, show::*, small::*, sound::*, status::*, tray::*, util::*};
+    shell::*, show::*, small::*, sound::*, status::*, tray::*, util::*, which::*};
 pub use crate::design_h::*;
 
 pub const APP_NAME: &str = "RustyBar";
 pub const APP_TITLE: &str = "RustyBar"; // shown to people; APP_NAME is for files and the registry
-pub const APP_VERSION: &str = "0.28.1";
+pub const APP_VERSION: &str = "0.29";
 
 /// std::shared_ptr<Gdiplus::Bitmap>
 pub type BitmapPtr = Option<Arc<Bitmap>>;
