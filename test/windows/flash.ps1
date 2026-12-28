@@ -1,5 +1,5 @@
 # Opens real programs and files from a folder on the right monitor, after they were last on the left one, and tells whether they showed there first.
-#   flash.ps1 -Set own|code|files|apps -Bar path: which ones, and with which RustyBar (none: without)
+#   flash.ps1 -Set own|code|files|apps|bar|desktop -Bar path: which ones (the last two from the bar and the desktop of the right monitor), and with which RustyBar (none: without)
 param([string]$Set = 'own', [string]$Bar = '', [string]$Rules = '', [string]$Tools = './lab/debug/examples')
 $ErrorActionPreference = 'Continue'; $ProgressPreference = 'SilentlyContinue' # downloads take ten times as long with it
 $flash = (Resolve-Path "$Tools/flash.exe").Path; $own = (Resolve-Path "$Tools/testapp.exe").Path
@@ -9,7 +9,7 @@ function shot($name) { try { $b = [System.Windows.Forms.SystemInformation]::Virt
 $ws = New-Object -ComObject WScript.Shell
 function link($name, $to, $with) { $l = $ws.CreateShortcut("C:\lab\$name.lnk"); $l.TargetPath = $to; $l.Arguments = $with; $l.Save() }
 $arm = $env:RUNNER_ARCH -eq 'ARM64'
-$runs = @()
+$runs = @(); $hows = 'click', 'enter'; $pins = @()
 switch ($Set) {
     'code' {
         $zip = "$t\code.zip"; Invoke-WebRequest "https://update.code.visualstudio.com/latest/win32-$(if ($arm) { 'arm64' } else { 'x64' })-archive/stable" -OutFile $zip; New-Item -ItemType Directory -Force C:\code | Out-Null; tar -xf $zip -C C:\code
@@ -40,16 +40,35 @@ switch ($Set) {
         link 'aware' $own 'Aware 100 100 aware'; link 'awarebusy' $own 'Aware 100 100 aware deaf=300'; link 'awaremax' $own 'Aware 100 100 aware max deaf=300'; link 'awareplaced' $own 'Aware 100 100 aware placed deaf=300'; link 'awarehangs' $own 'Aware 100 100 aware deaf=4000'
         $runs = 'quick', 'busy', 'busymax', 'placed', 'placedbusy', 'placedmax', 'born', 'hides', 'jump', 'asks', 'asksalone', 'splash', 'aware', 'awarebusy', 'awaremax', 'awareplaced', 'awarehangs' | ForEach-Object { , @("$_.lnk", 'none') }
     }
+    'bar' { # each with a program of its own, or they would share a button
+        $hows = @('bar'); $i = 0
+        foreach ($a in @('Quick', ''), @('Busy', 'deaf=200'), @('Placed', 'placed deaf=200'), @('Aware', 'aware placed deaf=300'), @('Max', 'placed max deaf=100'), @('Asks', 'asks'), @('Splash', 'splash')) {
+            $i++; Copy-Item $own "C:\lab\own$i.exe"; $pins += "pin=$($a[0])`tC:\lab\own$i.exe`t$($a[0]) 100 100 $($a[1])`t`tC:\lab"; $runs += , @($a[0], 'none')
+        }
+        $pins += "pin=Characters`tC:\Windows\System32\charmap.exe`t`t`tC:\lab", "pin=System`tC:\Windows\System32\msinfo32.exe`t`t`tC:\lab"; $runs += @('Characters', 'none'), @('System', 'none')
+    }
+    'desktop' {
+        $hows = @('desktop'); $desk = [Environment]::GetFolderPath('Desktop'); Get-ChildItem $desk, 'C:\Users\Public\Desktop' -Filter *.lnk | Remove-Item -ErrorAction SilentlyContinue
+        'some text' | Set-Content C:\lab\note.txt
+        link 'busy' $own 'Busy 100 100 deaf=200'; link 'aware' $own 'Aware 100 100 aware placed deaf=300'; link 'quick' $own 'Quick 100 100'; link 'asks' $own 'Asks 100 100 asks'; link 'charmap' 'charmap.exe' ''
+        foreach ($n in 'quick.lnk', 'busy.lnk', 'aware.lnk', 'asks.lnk', 'charmap.lnk', 'note.txt') { Copy-Item "C:\lab\$n" $desk; $runs += , @($n, 'none') }
+        Start-Sleep 3
+    }
 }
 shot "$Set-before"
 if ($Bar) {
     $env:RUSTYBAR_HOME = "$t\bar"; New-Item -ItemType Directory -Force $env:RUSTYBAR_HOME | Out-Null; 'seen=1' | Set-Content "$env:RUSTYBAR_HOME\settings.txt"; if ($Rules) { $Rules | Set-Content "$env:RUSTYBAR_HOME\rules.txt" }
-    Start-Process (Resolve-Path $Bar) '--quiet'; Start-Sleep 4; shot "$Set-bars"
+    Start-Process (Resolve-Path $Bar) '--quiet'; Start-Sleep 4
+    if ($pins) { # the first start has written down which monitors there are
+        Stop-Process -Name RustyBar -Force; Start-Sleep 1; $c = "$env:RUSTYBAR_HOME\settings.txt"
+        (Get-Content $c) -notmatch '^pin=' | ForEach-Object { $_; if ($_ -like 'monitor=*') { $pins } } | Set-Content $c; Start-Process (Resolve-Path $Bar) '--quiet'; Start-Sleep 4
+    }
+    shot "$Set-bars"
 }
 foreach ($a in $runs) {
     $n = "$($a[0]) $($a[1])"
     if ($a[1] -ne 'none') { & $flash teach "C:\lab\$($a[0])" 0 $a[1] $n 5000 }
-    foreach ($how in 'click', 'enter') { & $flash open "C:\lab\$($a[0])" $how 1 5000 "$n $how" }
+    foreach ($how in $hows) { & $flash open $(if ($Set -eq 'bar') { $a[0] } elseif ($Set -eq 'desktop') { "$desk\$($a[0])" } else { "C:\lab\$($a[0])" }) $how 1 5000 "$n $how" }
 }
 shot "$Set-after"
 if ($Bar) { Get-Content "$env:RUSTYBAR_HOME\log.txt" -ErrorAction SilentlyContinue }

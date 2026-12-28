@@ -3,6 +3,8 @@
 //   flash open FILE by|enter|click X on MONITOR for MS : opens FILE from a folder window on that monitor and tells what every new window did
 //   flash open FILE enter 1 6000 NAME       the folder is on monitor 1 (counted from the left, from 0); Enter
 //   flash open FILE click 1 6000 NAME       the same with a double click
+//   flash open NAME bar 1 6000 NAME         a click on the button of that name on the bar of that monitor
+//   flash open FILE desktop 1 6000 NAME     a double click on its icon on the desktop of that monitor; it has to be on the desktop already
 //   flash teach FILE 0 max|normal|big NAME  opens it plainly, puts its window on monitor 0 and closes it, so that the app remembers that place
 #![allow(non_snake_case, non_upper_case_globals, unused_must_use)]
 use std::collections::BTreeMap;
@@ -111,6 +113,7 @@ fn uncovered(x: i32, y: i32) { unsafe { for _ in 0..5 {
     println!("the setup of Windows was in the way: {:?}", ShowWindow(h, SW_HIDE)); Sleep(300);
 } } }
 fn doubleClick(x: i32, y: i32) { unsafe { SetCursorPos(x, y); Sleep(120); mouse(MOUSEEVENTF_LEFTDOWN); Sleep(40); mouse(MOUSEEVENTF_LEFTUP); Sleep(90); mouse(MOUSEEVENTF_LEFTDOWN); Sleep(70); mouse(MOUSEEVENTF_LEFTUP); } }
+fn click(x: i32, y: i32) { unsafe { SetCursorPos(x, y); Sleep(500); mouse(MOUSEEVENTF_LEFTDOWN); Sleep(60); mouse(MOUSEEVENTF_LEFTUP); } }
 fn front(h: HWND) { unsafe { for _ in 0..10 { let mut i = INPUT { r#type: INPUT_MOUSE, ..Default::default() }; i.Anonymous.mi.dwFlags = MOUSEEVENTF_MOVE; send(&[i]); SetForegroundWindow(h); Sleep(60); if GetForegroundWindow() == h { return; } press(VK_MENU); } } }
 /// A folder window with that file selected, in the middle of the monitor
 fn folder(file: &str, screen: &RECT) -> Option<HWND> { unsafe {
@@ -137,6 +140,30 @@ fn place(h: HWND, name: &str) -> Option<(i32, i32)> { unsafe { // where that fil
         Sleep(200);
     }
     None
+} }
+/// Where a button of a bar is
+fn button(h: HWND, name: &str) -> Option<(i32, i32)> { unsafe {
+    let a: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
+    let all = a.ElementFromHandle(h).ok()?.FindAll(TreeScope_Descendants, &a.CreateTrueCondition().ok()?).ok()?;
+    for i in 0..all.Length().ok()? {
+        let e = all.GetElement(i).ok()?;
+        if !e.CurrentName().is_ok_and(|n| n.to_string().starts_with(name)) { continue; }
+        if let Ok(r) = e.CurrentBoundingRectangle() { if r.right > r.left { return Some(((r.left + r.right) / 2, (r.top + r.bottom) / 2)); } }
+    }
+    None
+} }
+/// The icons of the desktop, put side by side on that monitor
+fn desktop(screen: &RECT) -> Option<HWND> { unsafe {
+    let mut view = HWND::default();
+    for h in tops() { if let Ok(v) = FindWindowExW(Some(h), None, w!("SHELLDLL_DefView"), None) { view = v; } }
+    let list = FindWindowExW(Some(view), None, w!("SysListView32"), None).ok()?;
+    let (n, o) = (SendMessageW(list, 0x1004, None, None).0, rect(list)); // LVM_GETITEMCOUNT
+    for i in 0..n {
+        let (x, y) = (screen.left - o.left + 200 + (i as i32 % 8) * 160, screen.top - o.top + 200 + (i as i32 / 8) * 200);
+        SendMessageW(list, 0x100F, Some(WPARAM(i as usize)), Some(LPARAM((x & 0xFFFF | y << 16) as isize))); // LVM_SETITEMPOSITION
+    }
+    Sleep(500);
+    Some(list)
 } }
 /// What has come since then. Never the others: the program that runs all this has a window too.
 fn closeNew(old: &[HWND]) { unsafe { for _ in 0..3 {
@@ -168,10 +195,17 @@ fn main() { unsafe {
         "open" => {
             let (file, how, right, ms, name) = (arg(2), arg(3), arg(4).parse::<usize>().unwrap(), arg(5).parse::<u32>().unwrap(), arg(6));
             let all = tops();
-            let Some(f) = folder(&file, &s[right]) else { return };
-            let r = rect(f); uncovered((r.left + r.right) / 2, (r.top + r.bottom) / 2); front(f); Sleep(300);
-            let at = if how == "click" { place(f, file.rsplit('\\').next().unwrap()) } else { None };
-            if how == "click" && at.is_none() { println!("{name}: the file is not in the folder window"); }
+            let from = match how.as_str() {
+                "bar" => tops().into_iter().find(|&h| class(h) == "RustyBar.Bar" && on(&rect(h), &s) == right as i32),
+                "desktop" => desktop(&s[right]),
+                _ => folder(&file, &s[right]),
+            };
+            let Some(f) = from else { println!("{name}: nothing to open it from"); return };
+            let r = rect(f);
+            if how == "click" || how == "enter" { uncovered((r.left + r.right) / 2, (r.top + r.bottom) / 2); front(f); Sleep(300); }
+            let at = match how.as_str() { "bar" => button(f, &file), "enter" => None, _ => place(f, file.rsplit('\\').next().unwrap()) };
+            if let (Some((x, y)), false) = (at, how == "click") { uncovered(x, y); }
+            if how != "enter" && at.is_none() { println!("{name}: the file is not in the folder window"); }
             let (stop, seen, drawn) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(Vec::<Seen>::new())), Arc::new(Mutex::new(Vec::<Drawn>::new())));
             let old: Vec<isize> = tops().iter().map(|h| h.0 as isize).collect();
             let mut t = vec![];
@@ -179,7 +213,7 @@ fn main() { unsafe {
             { let (o, n, p) = (old.clone(), seen.clone(), stop.clone()); t.push(std::thread::spawn(move || watch(o, n, p))); }
             Sleep(700);
             let from = now();
-            if let Some((x, y)) = at { doubleClick(x, y); let mut p = POINT::default(); let ok = GetCursorPos(&mut p); let u = WindowFromPoint(p); if (p.x, p.y) != (x, y) || GetAncestor(u, GA_ROOT) != f { println!("{name}: meant {x},{y}, clicked {},{} {ok:?} on {} {}", p.x, p.y, program(u), class(GetAncestor(u, GA_ROOT))); } } else { press(VK_RETURN); }
+            if let Some((x, y)) = at { if how == "bar" { click(x, y); } else { doubleClick(x, y); } let mut p = POINT::default(); let ok = GetCursorPos(&mut p); let u = WindowFromPoint(p); if (p.x, p.y) != (x, y) || GetAncestor(u, GA_ROOT) != GetAncestor(f, GA_ROOT) { println!("{name}: meant {x},{y}, clicked {},{} {ok:?} on {} {}", p.x, p.y, program(u), class(GetAncestor(u, GA_ROOT))); } } else { press(VK_RETURN); }
             Sleep(ms);
             stop.store(true, SeqCst); for x in t { x.join(); }
             let ms = |t: i64| format!("{:.1}", (t - from) as f64 / 1000.0);

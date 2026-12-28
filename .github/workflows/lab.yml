@@ -41,7 +41,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-2025, windows-11-arm]
-        set: [own, apps]
+        set: [own, apps, bar, desktop]
         screens: [""]
         include:
           - { os: windows-2025, set: own, screens: "-W 3840 -H 2160 -Scales 150,175" }
