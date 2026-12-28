@@ -7,8 +7,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: real-${{ github.ref }}
-  cancel-in-progress: true
+  group: real-${{ github.sha }}
 env:
   CARGO_TERM_COLOR: never
 jobs:
@@ -50,14 +49,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [run, options, states, order, preview, rules, every, fullsize, files, crash, keys, help, clicks, settings, folder, small, pages, calm]
-        version: [leaner]
-        include: # as it is now, to tell what is new
-          - { what: run, version: now }
-          - { what: states, version: now }
-          - { what: rules, version: now }
-          - { what: preview, version: now }
-          - { what: options, version: now }
+        what: [run, fullback]
+        version: [leaner, now]
+        again: [1, 2, 3]
+        include: # as it is in 0.26, to tell what is new
+          - { what: files, version: now }
+          - { what: crash, version: now }
+          - { what: settings, version: now }
+          - { what: pages, version: now }
+          - { what: clicks, version: now }
+          - { what: small, version: now }
+          - { what: calm, version: now }
+          - { what: help, version: now }
     runs-on: windows-2025
     timeout-minutes: 12
     steps:
@@ -69,6 +72,6 @@ jobs:
         env: { GH_TOKEN: "${{ github.token }}" }
         run: ./test/windows/prepare.ps1
       - shell: bash
-        run: set +e; [ ${{ matrix.version }} = now ] && cp now/RustyBar.exe RustyBar.exe; timeout 400 bash test/${{ matrix.what }}.sh 2>&1 | grep -av "^12-" ; mkdir -p shots; cp /tmp/pfx/*.png shots/ 2>/dev/null; cp "$APPDATA/RustyBar/log.txt" shots/ 2>/dev/null; true
+        run: set +e; [ ${{ matrix.version }} = now ] && cp now/RustyBar.exe RustyBar.exe; timeout 400 bash test/${{ matrix.what }}.sh 2>&1 | grep -av "^12-" ; mkdir -p shots; cp /tmp/pfx/*.png shots/ 2>/dev/null; cp "$APPDATA/RustyBar/log.txt" shots/ 2>/dev/null; grep -aE "full screen|back in front|stood still" "$APPDATA/RustyBar/log.txt" | tail -20; true
       - uses: actions/upload-artifact@v7
-        with: { name: "shots-${{ matrix.what }}-${{ matrix.version }}", path: shots, retention-days: 3, if-no-files-found: ignore }
+        with: { name: "shots-${{ matrix.what }}-${{ matrix.version }}${{ matrix.again }}", path: shots, retention-days: 3, if-no-files-found: ignore }
