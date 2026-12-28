@@ -231,11 +231,11 @@ fn canShow(h: HWND) -> bool {
     let (style, ex) = unsafe { (GetWindowLongPtrW(h, GWL_STYLE) as u32, GetWindowLongPtrW(h, GWL_EXSTYLE) as u32) };
     style & WS_MAXIMIZEBOX.0 != 0 && style & WS_DISABLED.0 == 0 && ex & WS_EX_TOPMOST.0 == 0 && isAppWindow(h, false)
 }
-/// Whether its app has another window on that monitor. Then what was opened belongs into that one, and to move this one with all that is in it would
-/// be wrong as well.
+/// Whether its program has another window on that monitor. Then what was opened belongs into that one, and to move this one with all that is in it
+/// would be wrong as well.
 fn oneMoreOn(h: HWND, mon: HMONITOR) -> bool {
     let app = appOf(h);
-    let more = g_windows.all().iter().any(|w| w.hwnd != h && w.mon == mon && sameApp(&app, &w.app) && canShow(w.hwnd));
+    let more = !ownWindows(&app) && g_windows.all().iter().any(|w| w.hwnd != h && w.mon == mon && sameApp(&app, &w.app) && canShow(w.hwnd) && pidOf(w.hwnd) == pidOf(h));
     if more { logf!("{} stays on the {}: it has a window on the {} already", baseName(&app.target), monitorLabel(monitorOf(h), true), monitorLabel(mon, true)); }
     more
 }
@@ -328,6 +328,7 @@ pub fn launchApp(a: &App, mon: HMONITOR, owner: Option<&App>, files: Option<&[WS
     // Registered first: a fast app can show its window before ShellExecute returns.
     g_launches.get().push(l);
     momentTell();
+    whichWake();
     if startIsOpen() { closeStart(); } // it would keep the new window from coming to the front
     claimInput();
     // Windows can take a while to start something, and the bars should keep moving meanwhile.
@@ -788,7 +789,8 @@ impl Moment {
     /// Where something belongs that an app is about to show in one of its windows. A new window would come there.
     /// pid: the copy that hands it over
     pub fn homeOfFile(&self, app: App, pid: u32) -> HMONITOR {
-        if let Some(l) = self.waiting.0.iter().rev().find(|l| startedBy(pid, l.pid)) { return l.mon; }
+        let ours = parentOf(pid) == unsafe { GetCurrentProcessId() }; // started a moment ago, and Windows has not said yet which one it is
+        if let Some(l) = self.waiting.0.iter().rev().find(|l| startedBy(pid, l.pid) || (ours && l.pid == 0 && sameApp(&l.app, &app))) { return l.mon; }
         self.homeOf(&Who { h: NO_WINDOW, app: app.into(), exe: Default::default() }, true).mon
     }
     /// The same for every window that has just come: one of an app from a bar, a dialog, or any other
@@ -951,8 +953,6 @@ fn acted(press: bool, f: HWND) {
     });
     whichWake();
 }
-/// When the person did something last, 0: nothing yet
-pub fn lastAct() -> u64 { g_acts.change(|all| all.last().map_or(0, |a| a.at)) }
 /// What a look at the mouse and the keyboard keeps for the next one: whether a button and Enter were down, when the desktop was pressed, the other keys
 /// from: where the button went down; drags: it was moved since
 struct Look { was: bool, entered: bool, last: u64, down: BTreeSet<u16>, from: (i32, i32), drags: bool }
@@ -986,7 +986,7 @@ fn lookAround(fronts: [HWND; 2], known: &dyn Fn(HWND) -> bool, open: &dyn Fn() -
         if press { (look.from, look.drags) = ((p.x, p.y), false); }
         // What is dragged opens where it is dropped, as a tab that is pulled out of its window, and no longer in the folder that it comes from.
         if !look.drags && ((p.x - look.from.0).abs() > 10 || (p.y - look.from.1).abs() > 10) { look.drags = true; iconLeft(); }
-        if look.drags { g_acts.change(|all| if let Some(a) = all.last_mut().filter(|a| a.mouse) { (a.at, a.mon) = (ticks(), withMouse()); }); }
+        if look.drags { whichWake(); g_acts.change(|all| if let Some(a) = all.last_mut().filter(|a| a.mouse) { (a.at, a.mon) = (ticks(), withMouse()); }); }
     }
     look.was = down;
     let key_ = unsafe { GetAsyncKeyState(VK_RETURN.0 as i32) } as u16;

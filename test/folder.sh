@@ -1,7 +1,7 @@
 #!/bin/bash
 # PARTS: folder, anywhere or twins, all without it. What a folder window opens, or a program started from it, such as the window for extracting a zip, belongs on the monitor of that folder. Stand-ins have the names and classes of Explorer's.
 cd "$(dirname "$0")/.."; . test/env.sh; . test/helpers.sh
-for e in explorer rundll32 cmd; do cp test/testapp.exe $PFX/drive_c/t/$e.exe; done
+for e in explorer rundll32 cmd winword; do cp test/testapp.exe $PFX/drive_c/t/$e.exe; done
 settings() { rm -f "$CFG/design.txt" "$CFG/monitors.txt" "$CFG/last.txt"; echo other=${OTHER:-6} > "$CFG/rules.txt"; { printf '%s\n' "labels=0" "seen=1"; for n in 0 1; do monitor $n; done; } > "$CFG/settings.txt"; }
 app() { (w "$@" >/dev/null &); sleep ${S:-1.7}; }
 at() { p list | grep -a "|$1|" | sed 's/.*mon@//' | tr -d '\r'; }
@@ -61,20 +61,21 @@ folder Folder 1500; p click 1700 250; S=1.1 app 'C:\t\left.exe' Mine 100 100 spl
 fi
 if [[ $PARTS == *twins* ]]; then
 # an app with a window on each monitor shows what is opened in the one that was used last. It has to be the one where it is opened, and nothing moves.
-settings; bar
-two() { p click 640 776; S=1 app 'C:\t\left.exe' Left 100 100 tabs; S=1 app 'C:\t\left.exe' Right 1500 ${1:-500} tabs new; }
-hand() { app 'C:\t\left.exe' "$1" 0 0 tabs delay=${D:-120}; }
+# A minimized one is tried on real Windows (test/windows/flash.ps1 -Set twins): in Wine nobody can tell on which monitor it was.
+A=left; settings; bar
+two() { [ -n "$QUIET" ] || p click 640 776; S=1 app "C:\\t\\$A.exe" Left 100 100 tabs; S=1 app "C:\\t\\$A.exe" Right 1500 ${1:-500} tabs new; }
+hand() { app "C:\\t\\$A.exe" "$1" 0 0 tabs delay=${D:-120}; }
 back() { key search --name '^Left$' windowactivate --sync; sleep .3; }
 two; back; folder Folder 1500; p click 1700 250; hand File; check "what a folder opens is shown in the window on its monitor" "$(at Left) $(at File) $(at Right)" "0 1280 "; shut; shut
 two; back; folder Folder 1500; key search --name '^Folder$' key Return; hand File; check "with the Enter key as well" "$(at Left) $(at File)" "0 1280"; shut; shut
 two; folder Folder 100; p click 300 250; hand File; check "and on the other one" "$(at File) $(at Right)" "0 1280"; shut; shut
-two; key search --name '^Right$' windowminimize; back; folder Folder 1500; p click 1700 250; hand File; check "a minimized window there comes back for it" "$(at Left) $(at File)" "0 1280"; shut; shut
+A=winword; two; back; folder Folder 1500; p click 1700 250; hand File; check "an app that shows each file in a window of its own has that window come along" "$(at Left) $(at File) $(at Right)" " 1280 1280"; A=left; shut; shut
 p click 640 776; app 'C:\t\solo.exe' One 100 100; app 'C:\t\solo.exe' Two 1500 500; key search --name '^Two$' windowminimize; folder Folder 1500; p click 1700 250; app 'C:\t\solo.exe' Three 100 300; check "an app with a program for each window is left alone" "$(p list | grep -a '|Two|' | cut -d'|' -f4 | tr -d '\r') $(at Three)" "min 1280"; shut; shut
 p click 640 776; app 'C:\t\left.exe' Left 100 100 tabs; folder Folder 1500; p click 1700 250; hand File; check "with one window it comes along" "$(at File)" 1280; shut; shut
 app test/testapp.exe Desk 1500 100 cls=Progman; two 420; back; p click 1700 300; hand File; check "what the desktop opens is shown in the window on its monitor" "$(at Left) $(at File)" "0 1280"; w taskkill /f /im testapp.exe >/dev/null; shut; shut
-settings; for n in 0 1; do sed -i "/000$n&/a pin=Tabs\tC:\\\\t\\\\left.exe\tFile 0 0 tabs delay=120\t\tC:\\\\t" "$CFG/settings.txt"; done; cp "$CFG/settings.txt" /tmp/s.txt; bar
+settings; for n in 0 1; do sed -i "/000$n&/a pin=Tabs\tC:\\\\t\\\\left.exe\tFile 0 0 tabs delay=120\t\tC:\\\\t" "$CFG/settings.txt"; done; bar
 two; back; xdotool mousemove 1354 776 click 2; sleep 2; check "and what a bar opens" "$(at Left) $(at File)" "0 1280"; shut; shut
-OTHER=0 settings; bar; two; app 'C:\t\solo.exe' Other 1500 100; back; p click 1700 300; hand File; check "and so is what is opened from any window" "$(at Left) $(at File)" "0 1280"; shut; shut
+OTHER=0 settings; bar; QUIET=1 two; app 'C:\t\solo.exe' Other 1500 100; back; p click 1700 300; hand File; check "and so is what is opened from any window" "$(at Left) $(at File)" "0 1280"; shut; shut
 fi
 settings; echo "desktop=2" > "$CFG/rules.txt"; bar; folder Folder 1500; p click 1700 250; app 'C:\t\left.exe' Mine 100 100; check "and where the app likes if that is the rule" "$(at Mine)" 0; shut
 settings; finish

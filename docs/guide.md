@@ -50,7 +50,8 @@ half a minute, it ends them, and they start again in the same way.
   main monitor only, so the bell of the other bars opens a list of its own there: scroll for older ones, click one to
   go to its app. Removing them, or answering, works in Windows' own; there is a link to it.
 - Apps and files opened from the desktop or from a folder open on the monitor where you clicked. If the app is open already, such as
-  a browser that shows a PDF, its window comes along (RustyBar settings > Behaviour can switch that off).
+  a browser that shows a PDF, the file opens in its window on that monitor, also when another one was used last. If it has none
+  there, its window comes along (RustyBar settings > Behaviour can switch that off).
 - The same goes for whatever else you open: a link in a mail, a file from a program, a shortcut with a key, the properties of a
   file, a question that a program asks, an app that comes back when you click its icon beside the clock. It opens on the monitor
   where you clicked, or of the window in which you pressed the key. What comes by itself, such as an app that starts with Windows,

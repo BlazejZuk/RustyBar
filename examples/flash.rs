@@ -166,7 +166,7 @@ fn place(h: HWND, name: &str) -> Option<(i32, i32)> { unsafe { // where that fil
         let e = a.ElementFromHandle(h).ok()?;
         for n in [name, name.rsplit_once('.').map_or(name, |x| x.0)] {
             let c = a.CreateAndCondition(&a.CreatePropertyCondition(UIA_NamePropertyId, &VARIANT::from(BSTR::from(n))).ok()?, &a.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_ListItemControlTypeId.0)).ok()?).ok()?;
-            if let Ok(i) = e.FindFirst(TreeScope_Descendants, &c) { if let Ok(r) = i.CurrentBoundingRectangle() { if r.right > r.left { return Some((r.left + (r.right - r.left).min(120) / 2, (r.top + r.bottom) / 2)); } } }
+            if let Ok(i) = e.FindFirst(TreeScope_Descendants, &c) { if let Ok(r) = i.CurrentBoundingRectangle() { if r.right > r.left { i.SetFocus(); return Some((r.left + (r.right - r.left).min(120) / 2, (r.top + r.bottom) / 2)); } } }
         }
         Sleep(200);
     }
@@ -250,7 +250,7 @@ fn twins(s: &[RECT], app: &str, file: &str, how: &str, ms: u32, word: &str, name
     let Some(f) = from else { println!("{name}: nothing to open it from"); return };
     if how == "click" || how == "enter" { front(f); Sleep(500); }
     let short = file.rsplit('\\').next().unwrap();
-    let at = if how == "bar" { button(f, short) } else if how == "link" { Some((s[1].left + 300, s[1].top + 400)) } else if how == "enter" { None } else { place(f, short) };
+    let at = if how == "bar" { button(f, short).or_else(|| button(f, &title(two[1]))) } else if how == "link" { Some((s[1].left + 300, s[1].top + 400)) } else { place(f, short).filter(|_| how != "enter") }; // the keys go to the file from there
     if let Some((x, y)) = at { uncovered(x, y); }
     if how != "enter" && at.is_none() { println!("{name}: the file is not there"); }
     let was = two.map(|h| (rect(h), on(&rect(h), s), IsIconic(h).as_bool()));
