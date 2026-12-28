@@ -214,7 +214,7 @@ fn aWindowThatIsNotShownYetMovesUnseen() {
             let (h, thread) = open(a.left + 200, a.top + 150, cloaked, maximized);
             assert_eq!((monitorOf(h), isCloaked(h), IsZoomed(h).as_bool()), (from, cloaked, maximized));
             assert!(!isAppWindow(h, false));
-            assert!(moveAtOnce(h, to));
+            assert!(moveAtOnce(h, to).is_some());
             std::thread::sleep(std::time::Duration::from_millis(120)); // nothing waits for it
             let mut r = RECT::default();
             GetWindowRect(h, &mut r).unwrap();
@@ -229,7 +229,7 @@ fn aWindowThatIsNotShownYetMovesUnseen() {
             }
             let wide = 800 * dpiOf(to) as i32 / dpiOf(from) as i32;
             assert!((r.right - r.left - wide).abs() <= 2, "{} wide instead of {wide}", r.right - r.left);
-            assert!(!moveAtOnce(h, to), "it is there already");
+            assert!(moveAtOnce(h, to).is_none(), "it is there already");
             PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)).unwrap();
             thread.join().unwrap();
         } }
@@ -241,7 +241,7 @@ fn aWindowThatIsNotShownYetMovesUnseen() {
             PostMessageW(Some(h), WM_APP, WPARAM((mi.rcWork.left + 260) as usize), LPARAM((mi.rcWork.top + 190) as isize)).unwrap();
             let mut r = RECT::default();
             while r.left != mi.rcWork.left + 260 { GetWindowRect(h, &mut r).unwrap(); assert!(!IsZoomed(h).as_bool(), "the test was too slow"); }
-            assert!(moveAtOnce(h, to));
+            assert!(moveAtOnce(h, to).is_some());
             std::thread::sleep(std::time::Duration::from_millis(120));
             GetWindowRect(h, &mut r).unwrap();
             assert!(GetMonitorInfoW(to, &mut mi).as_bool());
@@ -310,11 +310,11 @@ fn theWindowOfABusyProgramLeavesAtOnce() {
             pause(100);
             PostMessageW(Some(h), WM_APP, WPARAM(busy as usize), LPARAM(0)).unwrap();
             pause(50);
-            assert!(moveAtOnce(h, to));
+            assert!(moveAtOnce(h, to).is_some());
             pause(50);
             assert_ne!(seenOn(&place()), from, "it is still on the wrong monitor");
             assert_eq!(monitorOf(h), to, "it counts as being on its way");
-            assert!(!moveAtOnce(h, to), "it is on its way already");
+            assert!(moveAtOnce(h, to).is_none(), "it is on its way already");
             if busy > 2500 {
                 pause(2200);
                 asideLook(false);

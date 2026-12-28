@@ -864,25 +864,42 @@ pub fn asideLook(all: bool) { for k in g_aside.change(|a| a.keys().copied().coll
 /// Puts a window on another monitor this instant, also while its program is busy starting and hears nothing. Most calls that move the window of another
 /// program ask that program first. With SWP_NOSENDCHANGING and without a new size Windows moves the window and only then tells its program; the call
 /// comes back when that has listened, so it runs in a thread that nobody waits for. That thread then also corrects the size.
-/// False: it is there already, or cannot be moved.
-pub fn moveAtOnce(h: HWND, to: HMONITOR) -> bool {
+/// None: it is there already, or cannot be moved.
+pub fn moveAtOnce(h: HWND, to: HMONITOR) -> Option<Way> {
     let from = monitorOf(h);
-    let (Some(a), Some(b)) = (info(from), info(to)) else { return false };
+    if from == to || unsafe { IsIconic(h) }.as_bool() { return None; }
+    let w = Way { from: Sent(from), to: Sent(to), a: Sent(info(from)?), b: Sent(info(to)?), dpiFrom: dpiOf(from), dpiTo: dpiOf(to), stretched: isStretched(h) };
     let mut r = RECT::default();
-    unsafe { if from == to || IsIconic(h).as_bool() || GetWindowRect(h, &mut r).is_err() { return false; } }
-    let aside = if dpiOf(from) != dpiOf(to) && !isStretched(h) { besideAll(&r, &a, from) } else { None };
+    (unsafe { GetWindowRect(h, &mut r) }.is_ok() && goAlong(h, &r, w)).then_some(w)
+}
+/// From which monitor to which one, with all that need not be asked again when a program puts its window back: while it starts, each question to Windows
+/// can take a tenth of a millisecond, and the window is about to be seen
+#[derive(Clone, Copy)]
+pub struct Way { from: Sent<HMONITOR>, to: Sent<HMONITOR>, a: Sent<MONITORINFO>, b: Sent<MONITORINFO>, dpiFrom: u32, dpiTo: u32, stretched: bool }
+impl Way {
+    /// Moves it once more if it is back where this begins. Not one that fills all of that monitor: it may be a game.
+    pub fn again(&self, h: HWND) -> bool {
+        let (mut r, m) = (RECT::default(), self.a.0.rcMonitor);
+        if unsafe { GetWindowRect(h, &mut r) }.is_err() { return false; }
+        let (x, y) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+        x >= m.left && x < m.right && y >= m.top && y < m.bottom && !sameRect(&r, &m) && goAlong(h, &r, *self)
+    }
+}
+fn goAlong(h: HWND, r: &RECT, w: Way) -> bool {
+    let aside = if w.dpiFrom != w.dpiTo && !w.stretched { besideAll(r, &w.a.0, w.from.0) } else { None };
     // While the program does not listen, it can put the window somewhere else, and that comes here again. Only the last time counts for its size and place.
     static newest: Shared<(u64, BTreeMap<usize, u64>)> = Shared::new((0, BTreeMap::new()));
     let mine = newest.change(|n| { n.0 += 1; n.1.insert(key(h), n.0); n.0 });
-    let it = (Sent(from), Sent(to), Sent(h), Sent(a), Sent(b), Sent(r));
+    let it = (Sent(h), Sent(*r));
     let job = move || {
-        let (from, to, h, a, b, r) = (it.0.take(), it.1.take(), it.2.take(), it.3.take(), it.4.take(), it.5.take());
-        let n = if unsafe { IsZoomed(h) }.as_bool() { filling(&r, &a, &b, dpiOf(from), dpiOf(to)) } else { placeOn(&r, &a.rcWork, &b.rcWork, 96, 96, false) };
+        let (h, r) = (it.0.take(), it.1.take());
+        let (to, a, b, dpiFrom, dpiTo) = (w.to.take(), w.a.take(), w.b.take(), w.dpiFrom, w.dpiTo);
         if let Some(p) = aside { putAside(h, (r.left, r.top), p, to); }
+        let n = if unsafe { IsZoomed(h) }.as_bool() { filling(&r, &a, &b, dpiFrom, dpiTo) } else { placeOn(&r, &a.rcWork, &b.rcWork, 96, 96, false) };
         jumpTo(h, n.left, n.top);
         if aside.is_some() { asideEnds(h, 0); }
         let last = newest.change(|n| if n.1.get(&key(h)) == Some(&mine) { n.1.remove(&key(h)) } else { None }).is_some();
-        if last && unsafe { IsWindow(Some(h)) }.as_bool() && monitorOf(h) == to { settle(h, &r, &a, &b, dpiOf(from), dpiOf(to)); }
+        if last && unsafe { IsWindow(Some(h)) }.as_bool() && monitorOf(h) == to { settle(h, &r, &a, &b, dpiFrom, dpiTo); }
     };
     {
         let mut m = moversNow();

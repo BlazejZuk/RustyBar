@@ -519,7 +519,7 @@ fn place(h: HWND, mut mon: HMONITOR, why: &str, mut how: i32) {
         infoOf(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut mi);
         if sameRect(&r, &mi.rcMonitor) && (GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_CAPTION.0) != WS_CAPTION.0 { return; }
         // Its monitor at once, whatever its program is doing. The rest comes in launchTick: many show their window and go on loading.
-        let moves = !mon.0.is_null() && moveAtOnce(h, mon);
+        let moves = !mon.0.is_null() && moveAtOnce(h, mon).is_some();
         if moves { patience.heard(false, ticks()); }
         else if (how != 0 || (!mon.0.is_null() && monitorOf(h) != mon)) && !listens(h, 100) { patience.heard(false, ticks()); logf!("it does not answer yet"); }
         if mon.0.is_null() { mon = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST); }
