@@ -67,7 +67,8 @@ if ($Bar) {
     if ($Set -eq 'bar') { # what it costs while nobody does anything, and while the mouse moves; in percent of one processor
         function cost($what, $do) { Start-Sleep 2; $c = { (Get-Process RustyBar | Measure-Object CPU -Sum).Sum }; $a = & $c; $w = [Diagnostics.Stopwatch]::StartNew(); while ($w.ElapsedMilliseconds -lt 15000) { & $do }; $b = & $c; '{0}: {1:n2} %' -f $what, (100 * ($b - $a) / $w.Elapsed.TotalSeconds) }
         Start-Sleep 20; cost 'at rest' { Start-Sleep 1 }
-        $script:x = 0; cost 'with the mouse' { $script:x = ($script:x + 7) % 900; [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point (400 + $script:x), 500; Start-Sleep -Milliseconds 15 }
+        $m = Add-Type -PassThru -Name Mouse -MemberDefinition '[DllImport("user32")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e);'
+        $script:x = 3; cost 'with the mouse' { $script:x = -$script:x; $m::mouse_event(1, $script:x, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 15 }
     }
 }
 foreach ($a in $runs) {
