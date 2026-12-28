@@ -1,7 +1,8 @@
 # Tries things on real Windows with two monitors, which Wine cannot show.
 name: Lab
 on:
-  workflow_dispatch: # by hand: Actions > Lab > Run workflow
+  push:
+    branches: [claude/steady-icons-lab]
 permissions:
   contents: read
 env:
