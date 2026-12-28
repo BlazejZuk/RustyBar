@@ -1,8 +1,7 @@
 # Tries things on real Windows with two monitors, which Wine cannot show.
 name: Lab
 on:
-  push:
-    branches: [claude/project-thread-7598st]
+  workflow_dispatch: # by hand: Actions > Lab > Run workflow
 permissions:
   contents: read
 env:
