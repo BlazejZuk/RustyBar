@@ -41,11 +41,11 @@ jobs:
       matrix:
         os: [windows-2025]
         set: [twins]
-        app: [firefox, chrome, edge, code]
-        with: ["-Bar ./lab/RustyBar.exe"]
-        screens: ["", "-W 3840 -H 2160 -Scales 150,175"]
+        app: [edge]
+        with: ["", "-Bar ./lab/RustyBar.exe"]
+        screens: ["-W 3840 -H 2160 -Scales 150,175"]
         include:
-          - { os: windows-11-arm, set: twins, app: firefox, with: "-Bar ./lab/RustyBar.exe" }
+          - { os: windows-11-arm, set: twins, app: firefox, with: "" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:

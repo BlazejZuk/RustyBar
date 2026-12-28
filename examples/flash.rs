@@ -253,6 +253,7 @@ fn twins(s: &[RECT], app: &str, file: &str, how: &str, ms: u32, word: &str, name
     let at = if how == "bar" { button(f, short).or_else(|| button(f, &title(two[1]))) } else if how == "link" { Some((s[1].left + 300, s[1].top + 400)) } else { place(f, short).filter(|_| how != "enter") }; // the keys go to the file from there
     if let Some((x, y)) = at { uncovered(x, y); }
     if how != "enter" && at.is_none() { println!("{name}: the file is not there"); }
+    if let Ok(a) = CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER) { if let Ok(e) = a.GetFocusedElement() { println!("      the keys go to {:?} {:?} of {:?}, in front {} {}", e.CurrentName(), e.CurrentClassName(), e.CurrentControlType(), program(GetForegroundWindow()), class(GetForegroundWindow())); } }
     let was = two.map(|h| (rect(h), on(&rect(h), s), IsIconic(h).as_bool()));
     let (stop, said) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(Vec::<(i64, String)>::new())));
     let t = { let (stop, said, app, word) = (stop.clone(), said.clone(), app.to_string(), word.to_string()); let two = two.map(|h| h.0 as isize); std::thread::spawn(move || {
