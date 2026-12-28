@@ -48,13 +48,28 @@ fn counts(h: HWND) -> bool { unsafe {
 } }
 
 // ---- what the monitors really showed: Windows tells which parts of a screen it drew anew
-struct Drawn { at: i64, screen: usize, r: RECT }
+struct Drawn { at: i64, screen: usize, r: RECT, picture: Arc<Picture> }
+/// One of 16 x 16 points of what a screen showed
+struct Picture { wide: usize, points: Vec<u32> }
+impl Picture {
+    /// How much of r looks different in another one, in percent
+    fn differs(&self, o: &Picture, r: &RECT) -> usize {
+        let (mut all, mut other) = (0, 0);
+        for (i, p) in self.points.iter().enumerate() {
+            let (x, y) = ((i % self.wide) as i32 * 16, (i / self.wide) as i32 * 16);
+            if x < r.left || x >= r.right || y < r.top || y >= r.bottom { continue; }
+            all += 1; if o.points.get(i) != Some(p) { other += 1; }
+        }
+        if all == 0 { 0 } else { other * 100 / all }
+    }
+}
 fn film(screen: usize, s: Vec<RECT>, out: Arc<Mutex<Vec<Drawn>>>, stop: Arc<AtomicBool>) { unsafe {
     let f: IDXGIFactory1 = CreateDXGIFactory1().unwrap();
     for i in 0.. { let Ok(a) = f.EnumAdapters1(i) else { break }; for k in 0.. { let Ok(o) = a.EnumOutputs(k) else { break };
         let d = o.GetDesc().unwrap(); if d.DesktopCoordinates != s[screen] || !d.AttachedToDesktop.as_bool() { continue; }
-        let mut dev = None;
-        if let Err(e) = D3D11CreateDevice(&a, D3D_DRIVER_TYPE_UNKNOWN, HMODULE::default(), D3D11_CREATE_DEVICE_FLAG(0), None, D3D11_SDK_VERSION, Some(&mut dev), None, None) { println!("no film: {e}"); return; }
+        let (mut dev, mut ctx, mut copy) = (None, None, None::<ID3D11Texture2D>);
+        let mut last = Arc::new(Picture { wide: 1, points: vec![] });
+        if let Err(e) = D3D11CreateDevice(&a, D3D_DRIVER_TYPE_UNKNOWN, HMODULE::default(), D3D11_CREATE_DEVICE_FLAG(0), None, D3D11_SDK_VERSION, Some(&mut dev), None, Some(&mut ctx)) { println!("no film: {e}"); return; }
         let dup = match o.cast::<IDXGIOutput1>().unwrap().DuplicateOutput(dev.as_ref().unwrap()) { Ok(d) => d, Err(e) => { println!("no film of {screen}: {e}"); return; } };
         let mut buf = vec![RECT::default(); 4096];
         while !stop.load(SeqCst) {
@@ -63,8 +78,20 @@ fn film(screen: usize, s: Vec<RECT>, out: Arc<Mutex<Vec<Drawn>>>, stop: Arc<Atom
             if info.LastPresentTime != 0 && info.TotalMetadataBufferSize > 0 {
                 let mut n = 0; let mut fq = 0; QueryPerformanceFrequency(&mut fq);
                 let at = (info.LastPresentTime as i128 * 1_000_000 / fq as i128) as i64;
+                if let Some(t) = res.as_ref().and_then(|r: &IDXGIResource| r.cast::<ID3D11Texture2D>().ok()) {
+                    let mut d = D3D11_TEXTURE2D_DESC::default(); t.GetDesc(&mut d);
+                    if copy.is_none() { let d = D3D11_TEXTURE2D_DESC { Usage: D3D11_USAGE_STAGING, BindFlags: 0, CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32, MiscFlags: 0, ..d }; dev.as_ref().unwrap().CreateTexture2D(&d, None, Some(&mut copy)); }
+                    let (c, to, mut m) = (ctx.as_ref().unwrap(), copy.as_ref().unwrap(), D3D11_MAPPED_SUBRESOURCE::default());
+                    c.CopyResource(to, &t);
+                    if c.Map(to, 0, D3D11_MAP_READ, 0, Some(&mut m)).is_ok() {
+                        let mut points = vec![];
+                        for y in (0..d.Height as usize).step_by(16) { for x in (0..d.Width as usize).step_by(16) { points.push(*((m.pData as *const u8).add(y * m.RowPitch as usize + x * 4) as *const u32)); } }
+                        c.Unmap(to, 0);
+                        last = Arc::new(Picture { wide: (d.Width as usize).div_ceil(16), points });
+                    }
+                }
                 if dup.GetFrameDirtyRects((buf.len() * size_of::<RECT>()) as u32, buf.as_mut_ptr(), &mut n).is_ok() {
-                    for r in &buf[..n as usize / size_of::<RECT>()] { let o = s[screen]; out.lock().unwrap().push(Drawn { at, screen, r: RECT { left: r.left + o.left, top: r.top + o.top, right: r.right + o.left, bottom: r.bottom + o.top } }); }
+                    for r in &buf[..n as usize / size_of::<RECT>()] { let o = s[screen]; out.lock().unwrap().push(Drawn { at, screen, picture: last.clone(), r: RECT { left: r.left + o.left, top: r.top + o.top, right: r.right + o.left, bottom: r.bottom + o.top } }); }
                 }
             }
             drop(res); dup.ReleaseFrame();
@@ -240,8 +267,15 @@ fn main() { unsafe {
             let d = drawn.lock().unwrap();
             let big: Vec<_> = d.iter().filter(|x| x.screen != right && x.at >= from && x.r.right - x.r.left >= 200 && x.r.bottom - x.r.top >= 100).collect();
             let mut times: Vec<i64> = big.iter().map(|x| x.at).collect(); times.dedup();
-            let shown = wrongs.iter().map(|(a, b, r)| big.iter().filter(|x| x.at >= *a && x.at <= *b + 20000 && x.r.left < r.right && x.r.right > r.left && x.r.right - x.r.left < s[x.screen].right - s[x.screen].left).count()).sum::<usize>();
-            if !wrongs.is_empty() { println!("      {name}: drawn {shown} times where it does not belong"); }
+            // The window is in a picture if that looks different there than the last one before it came
+            let mut shown = std::collections::BTreeSet::new();
+            for (a, b, r) in &wrongs { for i in 0..s.len() { if i == right { continue; }
+                let o = s[i];
+                let r = RECT { left: r.left.max(o.left) - o.left + 12, top: r.top.max(o.top) - o.top + 12, right: r.right.min(o.right) - o.left - 12, bottom: r.bottom.min(o.bottom - 60) - o.top - 12 };
+                let Some(before) = d.iter().filter(|x| x.screen == i && x.at < *a).next_back() else { continue };
+                for x in d.iter().filter(|x| x.screen == i && x.at >= *a && x.at <= *b + 20000) { let p = x.picture.differs(&before.picture, &r); if p >= 30 { shown.insert((x.at, p)); } }
+            } }
+            if !wrongs.is_empty() { println!("      {name}: seen in {} pictures of the wrong monitor {:?}", shown.len(), shown.iter().map(|x| (ms(x.0), x.1)).take(6).collect::<Vec<_>>()); }
             println!("      {name}: {} pictures of the wrong monitor changed{}; {} of the right one", times.len(), times.first().map_or(String::new(), |a| format!(" from {} to {}, first {:?}", ms(*a), ms(*times.last().unwrap()), { let r = big[0].r; (r.left, r.top, r.right, r.bottom) })), d.iter().filter(|x| x.screen == right && x.at >= from).count());
             closeNew(&all);
         }

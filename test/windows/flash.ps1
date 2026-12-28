@@ -56,6 +56,7 @@ switch ($Set) {
     }
 }
 shot "$Set-before"
+if ($Set -eq 'own') { & $flash open 'C:\lab\quick.lnk' click 1 3000 'without RustyBar' } # it has to show that something is seen there
 if ($Bar) {
     $env:RUSTYBAR_HOME = "$t\bar"; New-Item -ItemType Directory -Force $env:RUSTYBAR_HOME | Out-Null; 'seen=1' | Set-Content "$env:RUSTYBAR_HOME\settings.txt"; if ($Rules) { $Rules | Set-Content "$env:RUSTYBAR_HOME\rules.txt" }
     Start-Process (Resolve-Path $Bar) '--quiet'; Start-Sleep 4
