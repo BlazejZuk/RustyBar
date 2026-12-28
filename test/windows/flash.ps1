@@ -74,6 +74,7 @@ if ($Set -eq 'twins') {
         if ($kind -eq 'pdf') { "%PDF-1.1`n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj`n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj`n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 300]>>endobj`ntrailer<</Root 1 0 R>>" | Set-Content "C:\lab\p$i-.pdf" } else { 'text' | Set-Content "C:\lab\p$i-.txt" }
         link "f$i" $exe "$with C:\lab\p$i-.$kind"; Copy-Item "C:\lab\f$i.lnk" $desk
     }
+    $pins += "pin=Paper`t$exe`t$with C:\lab\p8-.$kind`t`tC:\lab"; Start-Process $own 'Other 100 100'
     'one' | Set-Content C:\lab\one.txt; 'two' | Set-Content C:\lab\two.txt
     foreach ($n in 'one', 'two') { Start-Process $exe "$(if ($App -ne 'firefox') { $with }) $new C:\lab\$n.txt"; Start-Sleep $(if ($n -eq 'one') { 15 } else { 5 }) }
 }
@@ -96,8 +97,8 @@ if ($Bar) {
 }
 if ($Set -eq 'twins') {
     $i = 0; $name = "$(Split-Path -Leaf $exe)".ToLower()
-    foreach ($r in 'click', 'enter', 'desktop', 'desktop min', 'click max', 'enter min', 'desktop') {
-        $i++; $how, $state = -split $r; & $flash twins $name $(if ($how -eq 'desktop') { "$desk\f$i.lnk" } else { "C:\lab\f$i.lnk" }) $how 1 5000 "p$i-" "$App $r" "$state"; if ($i -lt 5) { shot "twins-$App-$i" }
+    foreach ($r in 'click', 'enter', 'desktop', 'desktop min', 'click max', 'enter min', 'desktop', 'bar', 'link', 'link min') {
+        $i++; $how, $state = -split $r; & $flash twins $name $(if ($how -eq 'bar') { 'Paper' } elseif ($how -eq 'desktop') { "$desk\f$i.lnk" } else { "C:\lab\f$i.lnk" }) $how 1 5000 "p$i-" "$App $r" "$state"; if ($i -lt 5) { shot "twins-$App-$i" }
     }
 }
 foreach ($a in $runs) {

@@ -612,7 +612,7 @@ fn dialogShown(h: HWND) {
 }
 
 // ---- where a new window belongs ------------------------------------------------
-fn pidOf(h: HWND) -> u32 { let mut pid = 0u32; unsafe { GetWindowThreadProcessId(h, Some(&mut pid)); } pid }
+pub fn pidOf(h: HWND) -> u32 { let mut pid = 0u32; unsafe { GetWindowThreadProcessId(h, Some(&mut pid)); } pid }
 /// A new window and its app. All about an app takes a while to find out, its program is known at once.
 pub struct Who { h: HWND, app: std::cell::OnceCell<App>, exe: std::cell::OnceCell<WString> }
 impl Who {
@@ -786,10 +786,10 @@ impl Moment {
     /// Whether that program was started by the one of the window: many have several that belong together
     pub fn isPartOf(&self, pid: u32, h: HWND) -> bool { startedBy(pid, pidOf(h)) }
     /// Where something belongs that an app is about to show in one of its windows. A new window would come there.
-    pub fn homeOfFile(&self, app: App) -> HMONITOR {
-        let new = Who { h: NO_WINDOW, app: app.into(), exe: Default::default() };
-        if let Some(l) = self.launchOf(&new) { return l.mon; }
-        self.homeOf(&new, true).mon
+    /// pid: the copy that hands it over
+    pub fn homeOfFile(&self, app: App, pid: u32) -> HMONITOR {
+        if let Some(l) = self.waiting.0.iter().rev().find(|l| startedBy(pid, l.pid)) { return l.mon; }
+        self.homeOf(&Who { h: NO_WINDOW, app: app.into(), exe: Default::default() }, true).mon
     }
     /// The same for every window that has just come: one of an app from a bar, a dialog, or any other
     pub fn home(&self, new: &Who) -> Home {

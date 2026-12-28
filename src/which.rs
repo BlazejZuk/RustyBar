@@ -22,12 +22,13 @@ pub fn whichWake() { if let Some(t) = g_watcher.get() { t.unpark(); } }
 pub fn whichOpen() {
     let t = std::thread::spawn(|| {
         unsafe { let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST); }
-        let mut starts = Starts::default();
+        let (mut starts, mut new) = (Starts::default(), Vec::new());
         loop {
             let last = lastAct();
             if last == 0 || ticks() > last + kAfter { park(); continue; }
-            // noticed up to half a second late
-            for p in starts.since(last.saturating_sub(700)) { handsOver(&p); }
+            new.append(&mut starts.since(last.saturating_sub(700))); // it is noticed up to half a second late
+            // One that is just being made has no name yet.
+            new.retain(|p| { let app = programOf(p.p); let named = !app.target.empty(); if named { handsOver(p, app); } !named && ticks() < startedAt(p.p) + 300 });
             sleep(kLook);
         }
     });
@@ -63,22 +64,24 @@ fn all() -> BTreeSet<u32> {
     }
 }
 
+/// These show each file in a window of its own, though all of them belong to one program
+const kOwnWindows: [&str; 4] = ["winword.exe", "excel.exe", "powerpnt.exe", "explorer.exe"];
 /// If that is a new copy of an app that is open, with something to show, the window on the right monitor comes first
-fn handsOver(new: &Young) {
+fn handsOver(new: &Young, app: App) {
     let Some(s) = momentLast() else { return };
-    let app = programOf(new.p);
     let open = s.windowsOf(&app);
-    if open.len() < 2 || open.iter().any(|&h| s.isPartOf(new.pid, h)) || !shows(&commandLine(new.p)) { return; }
+    if open.len() < 2 || open.iter().any(|&h| s.isPartOf(new.pid, h)) || kOwnWindows.iter().any(|n| lower(baseName(&app.target)) == *n) { return; }
+    if commandLine(new.p).is_some_and(|l| !shows(&l)) { return; }
     let s = s.fresher(HWND::default());
-    let mon = s.homeOfFile(app);
-    if mon.0.is_null() { return; }
-    let away = |h: HWND| unsafe { IsIconic(h) }.as_bool();
-    let Some(&h) = open.iter().find(|&&h| monitorOf(h) == mon && !away(h)).or_else(|| open.iter().find(|&&h| monitorOf(h) == mon)) else { return };
-    if h == open[0] && !away(h) { return; } // the app takes that one anyway
+    let mon = s.homeOfFile(app, new.pid);
+    let there = |h: &&HWND| monitorOf(**h) == mon;
+    let Some(&h) = open.iter().find(there) else { return };
+    // An app of which every window is a program of its own hands nothing over.
+    if !open.iter().any(|o| !there(&o) && pidOf(*o) == pidOf(h)) || h == unsafe { GetForegroundWindow() } { return; }
     let age = ticks().saturating_sub(startedAt(new.p));
     let tries = useFirst(h);
     let k = key(h);
-    logLater(move || format!("{} is about to show something: its window on the {} comes first, {age} ms after the start{}", baseName(&exeOf(windowOf(k))), monitorLabel(monitorOf(windowOf(k)), true), match tries { Some(1) => String::new(), Some(n) => format!(", {n} tries"), None => ", but does not come to the front".into() }));
+    logLater(move || format!("{} is about to show something: its window on the {} comes first, {age} ms after the start{}", baseName(&exeOf(windowOf(k))), monitorLabel(monitorOf(windowOf(k)), true), if tries { "" } else { ", but does not come to the front" }));
 }
 /// Whether there is more on it than switches: a file, a folder or the address of a page. Other addresses, such as those of games, are orders to the
 /// app, which shows them in no window.
@@ -96,29 +99,28 @@ pub fn shows(line: &WString) -> bool {
     })
 }
 fn programOf(p: HANDLE) -> App {
-    let mut a = App { target: ofAnyLength(|b| { let mut n = b.len() as u32; unsafe { match QueryFullProcessImageNameW(p, PROCESS_NAME_FORMAT(0), windows::core::PWSTR(b.as_mut_ptr()), &mut n) { Ok(_) => n, Err(_) => 0 } } }), ..Default::default() };
+    let mut a = App { target: ofAnyLength(|b| { let mut n = b.len() as u32; unsafe { match QueryFullProcessImageNameW(p, PROCESS_NAME_FORMAT(0), windows::core::PWSTR(b.as_mut_ptr()), &mut n) { Ok(_) => n, Err(e) => if e.code() == ERROR_INSUFFICIENT_BUFFER.to_hresult() { b.len() as u32 } else { 0 } } } }), ..Default::default() };
     let (mut b, mut n) = ([0u16; 1024], 1024u32);
     if unsafe { packagedId(p, &mut n, b.as_mut_ptr()) } { a.aumid = WString::upTo0(&b); }
     a
 }
-/// With what it was started
-fn commandLine(p: HANDLE) -> WString {
+/// With what it was started, None: Windows does not say it (or Wine, where the tests run)
+fn commandLine(p: HANDLE) -> Option<WString> {
     windows_core::link!("ntdll.dll" "system" fn NtQueryInformationProcess(p: HANDLE, what: i32, info: *mut core::ffi::c_void, size: u32, got: *mut u32) -> i32);
     let mut b = vec![0usize; 8192 + 4]; // a command line has at most 32767 signs
     unsafe {
-        if NtQueryInformationProcess(p, 60, b.as_mut_ptr() as *mut _, (b.len() * 8) as u32, std::ptr::null_mut()) < 0 { return WString::new(); } // ProcessCommandLineInformation
+        if NtQueryInformationProcess(p, 60, b.as_mut_ptr() as *mut _, (b.len() * 8) as u32, std::ptr::null_mut()) < 0 { return None; } // ProcessCommandLineInformation
         let u = &*(b.as_ptr() as *const UNICODE_STRING);
-        if u.Buffer.0.is_null() { WString::new() } else { WString(std::slice::from_raw_parts(u.Buffer.0, u.Length as usize / 2).to_vec()) }
+        (u.Length > 0).then(|| WString(std::slice::from_raw_parts(u.Buffer.0, u.Length as usize / 2).to_vec()))
     }
 }
-/// Brings it to the front, minimized ones too. After how many tries it was there, None: not at all
-fn useFirst(h: HWND) -> Option<u32> {
+/// Brings it to the front, minimized ones too. Whether it is there: Windows needs a few milliseconds for it
+fn useFirst(h: HWND) -> bool {
     wakeUp(h);
-    for i in 1..=10 {
+    (0..10).any(|_| {
         claimInput();
         unsafe { let _ = SetForegroundWindow(h); }
-        if unsafe { GetForegroundWindow() } == h { return Some(i); }
         sleep(Duration::from_millis(3));
-    }
-    None
+        unsafe { GetForegroundWindow() == h }
+    })
 }

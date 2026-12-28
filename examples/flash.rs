@@ -6,7 +6,7 @@
 //   flash open NAME bar 1 6000 NAME         a click on the button of that name on the bar of that monitor
 //   flash open FILE desktop 1 6000 NAME     a double click on its icon on the desktop of that monitor; it has to be on the desktop already
 //   flash teach FILE 0 max|normal|big NAME  opens it plainly, puts its window on monitor 0 and closes it, so that the app remembers that place
-//   flash twins APP.exe FILE by|enter|desktop|bar 1 6000 WORD NAME [normal|max|min]
+//   flash twins APP.exe FILE by|enter|desktop|bar|link 1 6000 WORD NAME [normal|max|min]
 //     Two windows of that program are open already. One is put on each monitor, the left one is used last, and then FILE is opened on monitor 1.
 //     Tells in which of them it is (WORD comes into the title then) and whether one was moved. The last one: how the right window lies there before
 #![allow(non_snake_case, non_upper_case_globals, unused_must_use)]
@@ -145,14 +145,14 @@ fn uncovered(x: i32, y: i32) { unsafe { for _ in 0..5 {
 } } }
 fn doubleClick(x: i32, y: i32) { unsafe { SetCursorPos(x, y); Sleep(120); mouse(MOUSEEVENTF_LEFTDOWN); Sleep(40); mouse(MOUSEEVENTF_LEFTUP); Sleep(90); mouse(MOUSEEVENTF_LEFTDOWN); Sleep(70); mouse(MOUSEEVENTF_LEFTUP); } }
 fn click(x: i32, y: i32) { unsafe { SetCursorPos(x, y); Sleep(500); mouse(MOUSEEVENTF_LEFTDOWN); Sleep(60); mouse(MOUSEEVENTF_LEFTUP); } }
-fn front(h: HWND) { unsafe { for _ in 0..10 { let mut i = INPUT { r#type: INPUT_MOUSE, ..Default::default() }; i.Anonymous.mi.dwFlags = MOUSEEVENTF_MOVE; send(&[i]); SetForegroundWindow(h); Sleep(60); if GetForegroundWindow() == h { return; } press(VK_MENU); } } }
+fn front(h: HWND) { unsafe { for _ in 0..10 { let mut i = INPUT { r#type: INPUT_MOUSE, ..Default::default() }; i.Anonymous.mi.dwFlags = MOUSEEVENTF_MOVE; send(&[i]); SetForegroundWindow(h); for _ in 0..8 { Sleep(40); if GetForegroundWindow() == h { return; } } press(VK_MENU); } } } // Alt opens the menu of a window that comes to the front late
 /// A folder window with that file selected, in the middle of the monitor
 fn folder(file: &str, screen: &RECT) -> Option<HWND> { unsafe {
     let old = tops();
     let (dir, args) = (file.rsplit_once('\\').unwrap().0, HSTRING::from(format!("/n,/select,\"{file}\"")));
     ShellExecuteW(None, w!("open"), w!("explorer.exe"), &args, PCWSTR::null(), SW_SHOWNORMAL);
     for _ in 0..200 { Sleep(50); if let Some(&h) = tops().iter().find(|h| !old.contains(h) && class(**h) == "CabinetWClass" && IsWindowVisible(**h).as_bool() && !cloaked(**h)) {
-        Sleep(1500);
+        Sleep(2800); // for that long RustyBar keeps it where it opened
         let (w, t) = (screen.right - screen.left, screen.bottom - screen.top);
         ShowWindow(h, SW_RESTORE);
         SetWindowPos(h, None, screen.left + w / 8, screen.top + t / 8, w * 3 / 4, t * 5 / 8, SWP_NOZORDER);
@@ -243,12 +243,14 @@ fn twins(s: &[RECT], app: &str, file: &str, how: &str, ms: u32, word: &str, name
     front(two[1]); Sleep(500);
     if state == "min" { ShowWindow(two[1], SW_MINIMIZE); Sleep(500); }
     let from = if how == "desktop" { let mut v = HWND::default(); for h in tops() { if let Ok(x) = FindWindowExW(Some(h), None, w!("SHELLDLL_DefView"), None) { v = x; } } front(two[0]); Sleep(500); icons(v, &s[1]) }
+        else if how == "link" { // a window of another program, which has the app open something when it is clicked
+            let h = tops().into_iter().find(|&h| title(h) == "Other"); if let Some(h) = h { SetWindowPos(h, None, s[1].left + 80, s[1].top + 200, 600, 400, SWP_NOZORDER); front(two[0]); front(h); } Sleep(500); h }
         else if how == "bar" { front(two[0]); tops().into_iter().find(|&h| class(h) == "RustyBar.Bar" && on(&rect(h), s) == 1) }
         else { let f = folder(file, &s[1]); front(two[0]); Sleep(700); f };
     let Some(f) = from else { println!("{name}: nothing to open it from"); return };
     if how == "click" || how == "enter" { front(f); Sleep(500); }
     let short = file.rsplit('\\').next().unwrap();
-    let at = if how == "bar" { button(f, short) } else if how == "enter" { None } else { place(f, short) };
+    let at = if how == "bar" { button(f, short) } else if how == "link" { Some((s[1].left + 300, s[1].top + 400)) } else if how == "enter" { None } else { place(f, short) };
     if let Some((x, y)) = at { uncovered(x, y); }
     if how != "enter" && at.is_none() { println!("{name}: the file is not there"); }
     let was = two.map(|h| (rect(h), on(&rect(h), s), IsIconic(h).as_bool()));
@@ -271,7 +273,11 @@ fn twins(s: &[RECT], app: &str, file: &str, how: &str, ms: u32, word: &str, name
     }) };
     Sleep(300);
     let from = now();
-    if let Some((x, y)) = at { if how == "bar" { click(x, y); } else { doubleClick(x, y); } } else { press(VK_RETURN); }
+    if let Some((x, y)) = at { match how { // on a bar the middle button opens one more
+        "bar" => { SetCursorPos(x, y); Sleep(500); PRESSED.store(now(), SeqCst); mouse(MOUSEEVENTF_MIDDLEDOWN); Sleep(60); mouse(MOUSEEVENTF_MIDDLEUP); }
+        "link" => { click(x, y); shell(file); }
+        _ => doubleClick(x, y),
+    } } else { press(VK_RETURN); }
     Sleep(ms); stop.store(true, SeqCst); t.join();
     let is = two.map(|h| (rect(h), on(&rect(h), s), IsIconic(h).as_bool()));
     let has = two.map(|h| title(h).contains(word));

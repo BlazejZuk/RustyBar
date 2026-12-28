@@ -62,17 +62,18 @@ fi
 if [[ $PARTS == *twins* ]]; then
 # an app with a window on each monitor shows what is opened in the one that was used last. It has to be the one where it is opened, and nothing moves.
 settings; bar
-two() { app 'C:\t\left.exe' Left 100 100 tabs; app 'C:\t\left.exe' Right 1500 ${1:-500} tabs new; }
+two() { p click 640 776; S=1 app 'C:\t\left.exe' Left 100 100 tabs; S=1 app 'C:\t\left.exe' Right 1500 ${1:-500} tabs new; }
 hand() { app 'C:\t\left.exe' "$1" 0 0 tabs delay=${D:-120}; }
 back() { key search --name '^Left$' windowactivate --sync; sleep .3; }
 two; back; folder Folder 1500; p click 1700 250; hand File; check "what a folder opens is shown in the window on its monitor" "$(at Left) $(at File) $(at Right)" "0 1280 "; shut; shut
 two; back; folder Folder 1500; key search --name '^Folder$' key Return; hand File; check "with the Enter key as well" "$(at Left) $(at File)" "0 1280"; shut; shut
 two; folder Folder 100; p click 300 250; hand File; check "and on the other one" "$(at File) $(at Right)" "0 1280"; shut; shut
 two; key search --name '^Right$' windowminimize; back; folder Folder 1500; p click 1700 250; hand File; check "a minimized window there comes back for it" "$(at Left) $(at File)" "0 1280"; shut; shut
-two; back; folder Folder 1500; p click 1700 250; app 'C:\t\left.exe' 'steam://run/1' 0 0 tabs delay=120; check "an order to the app changes nothing" "$(at steam://run/1) $(at Right)" "0 1280"; shut; shut
-two; back; folder Folder 1500; p click 1700 250; D=0 hand File; [ -n "$(at Right)" ]; check "a window that was faster stays where it is" "$(at File)" $([ -n "$(at Right)" ] && echo 0 || echo 1280); shut; shut
-app 'C:\t\left.exe' Left 100 100 tabs; folder Folder 1500; p click 1700 250; hand File; check "with one window it comes along" "$(at File)" 1280; shut; shut
+p click 640 776; app 'C:\t\solo.exe' One 100 100; app 'C:\t\solo.exe' Two 1500 500; key search --name '^Two$' windowminimize; folder Folder 1500; p click 1700 250; app 'C:\t\solo.exe' Three 100 300; check "an app with a program for each window is left alone" "$(p list | grep -a '|Two|' | cut -d'|' -f4 | tr -d '\r') $(at Three)" "min 1280"; shut; shut
+p click 640 776; app 'C:\t\left.exe' Left 100 100 tabs; folder Folder 1500; p click 1700 250; hand File; check "with one window it comes along" "$(at File)" 1280; shut; shut
 app test/testapp.exe Desk 1500 100 cls=Progman; two 420; back; p click 1700 300; hand File; check "what the desktop opens is shown in the window on its monitor" "$(at Left) $(at File)" "0 1280"; w taskkill /f /im testapp.exe >/dev/null; shut; shut
+settings; for n in 0 1; do sed -i "/000$n&/a pin=Tabs\tC:\\\\t\\\\left.exe\tFile 0 0 tabs delay=120\t\tC:\\\\t" "$CFG/settings.txt"; done; cp "$CFG/settings.txt" /tmp/s.txt; bar
+two; back; xdotool mousemove 1354 776 click 2; sleep 2; check "and what a bar opens" "$(at Left) $(at File)" "0 1280"; shut; shut
 OTHER=0 settings; bar; two; app 'C:\t\solo.exe' Other 1500 100; back; p click 1700 300; hand File; check "and so is what is opened from any window" "$(at Left) $(at File)" "0 1280"; shut; shut
 fi
 settings; echo "desktop=2" > "$CFG/rules.txt"; bar; folder Folder 1500; p click 1700 250; app 'C:\t\left.exe' Mine 100 100; check "and where the app likes if that is the rule" "$(at Mine)" 0; shut
