@@ -1,4 +1,6 @@
-// A stand-in app for tests. testapp <title> <x> <y> [delay=ms] [jump=ms] [single] [max] [cls=Name] [w=..] [h=..] [blankicon] [goneicon] [cover] [lazy=ms] [late=ms] [stays] [hold=path] [dialog] [owned] [keeps] [hides=ms]
+// A stand-in app for tests. testapp <title> <x> <y> [delay=ms] [jump=ms] [single] [max] [cls=Name] [w=..] [h=..] [blankicon] [goneicon] [cover] [lazy=ms] [late=ms] [stays] [hold=path] [dialog] [owned] [keeps] [hides=ms] [deaf=ms] [placed] [born] [asks[=alone]]
+//   deaf: listens to nobody for that long before and after it shows its window, as programs do that load a lot; placed: takes its old place and shows
+//   itself in one call; born: can be seen as soon as it is made; asks: opens a message a moment later, alone: one that belongs to no window
 //   hides: its window is there for that long before it is shown, and says in its title on which monitor it was then
 //   keeps: closing only hides its window, as apps do that stay loaded; "single" shows it again
 //   dialog: without the two boxes for its size, as a window that asks something; owned: it belongs to another window of its program that is hidden
@@ -69,6 +71,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, l: LPARAM) -> LRESUL
     if m == WM_SIZE && wp.0 == SIZE_MAXIMIZED as usize { SetPropW(h, &w("was").h(), Some(HANDLE(1 as _))); }
     if m == WM_CLOSE && has(h, "keeps") { ShowWindow(h, SW_HIDE); return LRESULT(0); }
     if m == WM_TIMER && wp.0 == 2 { KillTimer(Some(h), 2); ShowWindow(h, SW_RESTORE); return LRESULT(0); }
+    if m == WM_TIMER && wp.0 == 3 { KillTimer(Some(h), 3); let alone = GetPropW(h, &w("asks").h()).0 as usize == 2; MessageBoxW(if alone { None } else { Some(h) }, &w("Really?").h(), &w("Question").h(), MB_YESNO); return LRESULT(0); }
     if m == WM_TIMER { KillTimer(Some(h), wp.0); SetWindowPos(h, None, X.v(), Y.v(), 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); }
     DefWindowProcW(h, m, wp, l)
 }
@@ -81,10 +84,15 @@ unsafe fn wWinMain() -> i32 {
     for i in 4..argc { if argv[i] == "aware" { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); } }
     let title = if argc > 1 { argv[1].clone() } else { w("None") }; let mut cls = w("TestApp");
     X.set(if argc > 3 { argv[2].toi() } else { 100 }); Y.set(if argc > 3 { argv[3].toi() } else { 100 });
-    let (mut delay, mut jump, mut wide, mut ht, mut hides) = (0, 0, 400, 300, 0); let (mut single, mut mx) = (false, false); let (mut cover, mut dialog, mut owned) = (false, false, false);
+    let (mut delay, mut jump, mut wide, mut ht, mut hides) = (0, 0, 400, 300, 0); let (mut single, mut mx) = (false, false); let (mut cover, mut dialog, mut owned) = (false, false, false); let (mut deaf, mut placed, mut born, mut asks) = (0, false, false, 0);
     for i in 4..argc {
         let a = &argv[i];
         if *a == "dialog" { dialog = true; }
+        if a.isAt(0, 5, "deaf=") { deaf = wtoi(&a[5..]); }
+        if *a == "placed" { placed = true; }
+        if *a == "born" { born = true; }
+        if *a == "asks" { asks = 1; }
+        if *a == "asks=alone" { asks = 2; }
         if *a == "owned" { owned = true; }
         if *a == "cover" { cover = true; }   // a strip that lies over everything and is no app
         if a.isAt(0, 6, "delay=") { delay = wtoi(&a[6..]); }
@@ -112,7 +120,7 @@ unsafe fn wWinMain() -> i32 {
     RegisterClassW(&wc);
     let bar = cls.isAt(0, 6, "Shell_");
     let owner = if owned { CreateWindowExW(WINDOW_EX_STYLE(0), &cls.h(), &w("Hidden").h(), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst), None).ok() } else { None };
-    let h = CreateWindowExW(if cover { WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE } else if bar { WS_EX_TOOLWINDOW } else { WINDOW_EX_STYLE(0) }, &cls.h(), &title.h(), if bar || cover || wide >= 1000 { WS_POPUP } else if dialog { WS_CAPTION | WS_SYSMENU } else { WS_OVERLAPPEDWINDOW }, X.v(), Y.v(), wide, ht, owner, None, Some(inst), None).unwrap_or_default();
+    let h = CreateWindowExW(if cover { WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE } else if bar { WS_EX_TOOLWINDOW } else { WINDOW_EX_STYLE(0) }, &cls.h(), &title.h(), if bar || cover || wide >= 1000 { WS_POPUP } else if dialog { WS_CAPTION | WS_SYSMENU } else { WS_OVERLAPPEDWINDOW } | if born { WS_VISIBLE } else { WINDOW_STYLE(0) }, X.v(), Y.v(), wide, ht, owner, None, Some(inst), None).unwrap_or_default();
     let one = Some(HANDLE(1 as _));
     for i in 4..argc { if argv[i] == "blankicon" || argv[i] == "goneicon" {   // an icon with nothing in it, as some web apps of browsers have; one that is destroyed again
         let (hide, show) = ([0xFFu8; 128], [0u8; 128]);
@@ -132,7 +140,14 @@ unsafe fn wWinMain() -> i32 {
         let mut r = RECT::default(); GetWindowRect(h, &mut r);
         SetWindowTextW(h, &(title.clone() + if r.left >= 1280 { " right" } else { " left" }).h());
     }
-    ShowWindow(h, if mx { SW_MAXIMIZE } else { SW_SHOW });
+    Sleep(deaf as u32);
+    if placed {
+        let p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, showCmd: (if mx { SW_SHOWMAXIMIZED } else { SW_SHOWNORMAL }).0 as u32, rcNormalPosition: RECT { left: X.v(), top: Y.v(), right: X.v() + wide, bottom: Y.v() + ht }, ..Default::default() };
+        SetWindowPlacement(h, &p);
+    }
+    else { ShowWindow(h, if mx { SW_MAXIMIZE } else { SW_SHOW }); }
+    Sleep(deaf as u32);
+    if asks > 0 { SetPropW(h, &w("asks").h(), Some(HANDLE(asks as usize as _))); SetTimer(Some(h), 3, 2500, None); }
     let (hw, send) = (Some(WPARAM(h.0 as usize)), |b: HWND, m: u32, wp: Option<WPARAM>, l: isize| { SendMessageW(b, m, wp, Some(LPARAM(l))); });
     for i in 4..argc { if argv[i] == "badge" {   // what ITaskbarList3 does inside
         Sleep(700);

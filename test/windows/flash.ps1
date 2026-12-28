@@ -1,31 +1,50 @@
 # Opens real programs and files from a folder on the right monitor, after they were last on the left one, and tells whether they showed there first.
-param([string[]]$Bars = @('without', 'with'))
+#   flash.ps1 -Set code|files|own -Bar path: which ones, and with which RustyBar (none: without)
+param([string]$Set = 'own', [string]$Bar = '', [string]$Rules = '', [string]$Tools = './lab/debug/examples')
 $ErrorActionPreference = 'Continue'
-$flash = Resolve-Path './lab/debug/examples/flash.exe'; $bar = Resolve-Path './lab/release/RustyBar.exe'
+$flash = Resolve-Path "$Tools/flash.exe"; $own = Resolve-Path "$Tools/testapp.exe"
 $t = $env:RUNNER_TEMP; $shots = "$t\shots"; New-Item -ItemType Directory -Force $shots, 'C:\lab' | Out-Null
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-function shot($name) { $b = [System.Windows.Forms.SystemInformation]::VirtualScreen; $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height; $g = [System.Drawing.Graphics]::FromImage($i); $g.CopyFromScreen($b.Left, $b.Top, 0, 0, $i.Size); $i.Save("$shots\$name.png"); $g.Dispose(); $i.Dispose() }
-# ---- the programs
-$arm = $env:RUNNER_ARCH -eq 'ARM64'
-$zip = "$t\code.zip"; if (!(Test-Path 'C:\code\Code.exe')) { Invoke-WebRequest "https://update.code.visualstudio.com/latest/win32-$(if ($arm) { 'arm64' } else { 'x64' })-archive/stable" -OutFile $zip; New-Item -ItemType Directory -Force C:\code | Out-Null; tar -xf $zip -C C:\code }
+function shot($name) { try { $b = [System.Windows.Forms.SystemInformation]::VirtualScreen; $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height; $g = [System.Drawing.Graphics]::FromImage($i); $g.CopyFromScreen($b.Left, $b.Top, 0, 0, $i.Size); $i.Save("$shots\$name.png"); $g.Dispose(); $i.Dispose() } catch { Write-Host "no picture: $_" } }
 $ws = New-Object -ComObject WScript.Shell
 function link($name, $to, $with) { $l = $ws.CreateShortcut("C:\lab\$name.lnk"); $l.TargetPath = $to; $l.Arguments = $with; $l.Save() }
-link 'vscode' 'C:\code\Code.exe' '--user-data-dir C:\codedata --disable-extensions --skip-welcome --skip-release-notes --disable-workspace-trust'
-'some text' | Set-Content C:\lab\note.txt
-$b = New-Object System.Drawing.Bitmap 1600, 1000; $g = [System.Drawing.Graphics]::FromImage($b); $g.Clear([System.Drawing.Color]::SteelBlue); $b.Save('C:\lab\picture.png'); $g.Dispose(); $b.Dispose()
-shot 'before'
-foreach ($with in $Bars) {
-    Write-Host "==== $with RustyBar"
-    if ($with -eq 'with') {
-        $home_ = "$t\bar"; New-Item -ItemType Directory -Force $home_ | Out-Null; $env:RUSTYBAR_HOME = $home_; 'seen=1' | Set-Content "$home_\settings.txt"
-        Start-Process $bar '--quiet'; Start-Sleep 5; shot 'bars'
+$arm = $env:RUNNER_ARCH -eq 'ARM64'
+$runs = @()
+switch ($Set) {
+    'code' {
+        $zip = "$t\code.zip"; Invoke-WebRequest "https://update.code.visualstudio.com/latest/win32-$(if ($arm) { 'arm64' } else { 'x64' })-archive/stable" -OutFile $zip; New-Item -ItemType Directory -Force C:\code | Out-Null; tar -xf $zip -C C:\code
+        link 'vscode' 'C:\code\Code.exe' '--user-data-dir C:\codedata --disable-extensions --skip-welcome --skip-release-notes --disable-workspace-trust'
+        $runs = @('vscode.lnk', 'max'), @('vscode.lnk', 'normal')
     }
-    foreach ($a in @(@('vscode.lnk', 'max'), @('vscode.lnk', 'normal'), @('note.txt', 'normal'), @('note.txt', 'max'), @('picture.png', 'max'), @('picture.png', 'normal'))) {
-        $n = "$($a[0]) $($a[1])"
-        & $flash teach "C:\lab\$($a[0])" 0 $a[1] $n 6000
-        foreach ($how in 'click', 'enter') { & $flash open "C:\lab\$($a[0])" $how 1 6000 "$n $how" }
+    'files' {
+        'some text' | Set-Content C:\lab\note.txt
+        $b = New-Object System.Drawing.Bitmap 1600, 1000; $g = [System.Drawing.Graphics]::FromImage($b); $g.Clear([System.Drawing.Color]::SteelBlue); $b.Save('C:\lab\picture.png'); $g.Dispose(); $b.Dispose()
+        Copy-Item C:\Windows\Media\Alarm01.wav C:\lab\sound.wav
+        '<h1>A page</h1>' | Set-Content C:\lab\page.html
+        "%PDF-1.1`n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj`n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj`n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 300]>>endobj`ntrailer<</Root 1 0 R>>" | Set-Content C:\lab\paper.pdf
+        "@echo off`r`nping -n 5 127.0.0.1 >nul" | Set-Content C:\lab\batch.bat
+        link 'paint' 'mspaint.exe' ''; link 'calc' 'calc.exe' ''; link 'registry' 'C:\Windows\regedit.exe' ''; link 'charmap' 'charmap.exe' ''
+        "[InternetShortcut]`r`nURL=ms-settings:display" | Set-Content C:\lab\settings.url
+        $runs = @('note.txt', 'normal'), @('note.txt', 'max'), @('picture.png', 'max'), @('sound.wav', 'normal'), @('page.html', 'normal'), @('paper.pdf', 'max'), @('batch.bat', 'normal'), @('paint.lnk', 'normal'), @('calc.lnk', 'normal'), @('charmap.lnk', 'normal'), @('settings.url', 'normal')
+    }
+    'own' {
+        # stand-ins for each way in which a program can show its window
+        link 'busy' $own 'Busy 100 100 deaf=200'; link 'busymax' $own 'Busy 100 100 deaf=200 max'; link 'placed' $own 'Placed 100 100 placed'; link 'placedbusy' $own 'Placed 100 100 placed deaf=200'
+        link 'placedmax' $own 'Placed 100 100 placed max deaf=100'; link 'born' $own 'Born 100 100 born deaf=100'; link 'hides' $own 'Hides 100 100 hides=100'; link 'jump' $own 'Jump 100 100 jump=1500'
+        link 'asks' $own 'Asks 100 100 asks'; link 'asksalone' $own 'Asks 100 100 asks=alone'; link 'quick' $own 'Quick 100 100'
+        $runs = 'quick', 'busy', 'busymax', 'placed', 'placedbusy', 'placedmax', 'born', 'hides', 'jump', 'asks', 'asksalone' | ForEach-Object { , @("$_.lnk", 'none') }
     }
 }
-shot 'after'
-if ($env:RUSTYBAR_HOME) { Get-ChildItem $env:RUSTYBAR_HOME | ForEach-Object { Write-Host $_.Name }; Get-Content "$env:RUSTYBAR_HOME\log.txt" -ErrorAction SilentlyContinue }
+shot "$Set-before"
+if ($Bar) {
+    $env:RUSTYBAR_HOME = "$t\bar"; New-Item -ItemType Directory -Force $env:RUSTYBAR_HOME | Out-Null; 'seen=1' | Set-Content "$env:RUSTYBAR_HOME\settings.txt"; if ($Rules) { $Rules | Set-Content "$env:RUSTYBAR_HOME\rules.txt" }
+    Start-Process (Resolve-Path $Bar) '--quiet'; Start-Sleep 4; shot "$Set-bars"
+}
+foreach ($a in $runs) {
+    $n = "$($a[0]) $($a[1])"
+    if ($a[1] -ne 'none') { & $flash teach "C:\lab\$($a[0])" 0 $a[1] $n 5000 }
+    foreach ($how in 'click', 'enter') { & $flash open "C:\lab\$($a[0])" $how 1 5000 "$n $how" }
+}
+shot "$Set-after"
+if ($Bar) { Get-Content "$env:RUSTYBAR_HOME\log.txt" -ErrorAction SilentlyContinue }
 exit 0

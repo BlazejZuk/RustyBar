@@ -20,6 +20,7 @@ pub mod copies;
 pub mod custom;
 pub mod design;
 pub mod designer;
+pub mod door;
 pub mod drop;
 pub mod effects;
 pub mod ending;

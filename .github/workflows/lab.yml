@@ -5,11 +5,10 @@ on:
     branches: [claude/project-thread-7598st]
 permissions:
   contents: read
-concurrency:
-  group: lab-${{ github.ref }}
-  cancel-in-progress: true
 env:
   CARGO_TERM_COLOR: never
+  CARGO_PROFILE_RELEASE_LTO: "off" # quicker to build
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
 jobs:
   build:
     runs-on: windows-2025
@@ -23,18 +22,18 @@ jobs:
           path: |
             ~/.cargo/registry
             target
-          key: lab-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.sha }}
-          restore-keys: lab-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
+          key: lab2-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.sha }}
+          restore-keys: lab2-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
       - run: rustup toolchain install --no-self-update
-      - run: cargo build --example lab --example flash
-      - run: cargo build --release --bin RustyBar
+      - run: cargo build --release --bin RustyBar --example flash --example testapp --example probe
       - uses: actions/upload-artifact@v7
         with:
           name: lab
           path: |
-            target/debug/examples/lab.exe
-            target/debug/examples/flash.exe
             target/release/RustyBar.exe
+            target/release/examples/flash.exe
+            target/release/examples/testapp.exe
+            target/release/examples/probe.exe
           retention-days: 1
   try:
     needs: build
@@ -42,8 +41,9 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-2025, windows-11-arm]
+        set: [own, code, files]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -54,15 +54,12 @@ jobs:
         shell: powershell
         env: { GH_TOKEN: "${{ github.token }}" }
         run: ./test/windows/second.ps1
-      - name: Lab
-        run: ./lab/debug/examples/lab.exe
       - name: Flash
-        if: always()
         shell: powershell
-        run: ./test/windows/flash.ps1
+        run: ./test/windows/flash.ps1 -Set ${{ matrix.set }} -Bar ./lab/RustyBar.exe -Tools ./lab/examples
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: pictures-${{ matrix.os }}
+          name: pictures-${{ matrix.os }}-${{ matrix.set }}
           path: ${{ runner.temp }}/shots
           retention-days: 3

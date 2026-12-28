@@ -10,7 +10,7 @@ p click 122 776; sleep .3; check "a click minimizes a maximized window" "$(s Big
 x mousemove 122 776 click 1; sleep .15; x click 1; sleep 2.5; check "two clicks while the app is busy bring it back maximized" "$(s Big)" max
 for i in 1 2; do p click 122 776; sleep 2; done; check "and so does one click later" "$(s Big)" max
 closeall; key mousemove 1354 776 click 1; sleep 1.2; check "an app started on the second bar opens there, maximized" "$(s Big) $(on Big)" "max 1280"
-sleep 1.5; check "and stays so when it is late to answer the move" "$(s Big) $(on Big)" "max 1280"; check "because it never leaves that state on the way" "$(grep -c 'move left.exe to other monitor: ok, maximized all the way' "$CFG/log.txt")" 1
+sleep 1.5; check "and stays so when it is late to answer the move" "$(s Big) $(on Big)" "max 1280"; check "because it never leaves that state on the way" "$(grep -c 'maximized left.exe again\|move left.exe to other monitor' "$CFG/log.txt")" 0
 closeall; bar desktopOne=1; app 'C:\t\solo.exe' Small 300 200; app 'C:\t\jumpy.exe' Big 100 100 max; p click 1277 776; sleep 1; check "show desktop clears a monitor" "$(s Big) $(s Small)" "min min"
 p click 1277 776; sleep 1; check "and maximized windows come back maximized" "$(s Big) $(s Small)" "max normal"
 closeall; app 'C:\t\solo.exe' Small 1700 200; missed=0

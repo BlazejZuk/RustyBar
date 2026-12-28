@@ -11,7 +11,7 @@ pub use windows::Win32::Foundation::*;
 pub use windows::Win32::Graphics::Gdi::*;
 pub use windows::Win32::UI::WindowsAndMessaging::*;
 
-pub use crate::{access::*, apps::*, bar::*, boxes::*, calendar::*, canvas::*, clicks::*, config::*, copies::*, custom::*, design::*, designer::*, drop::*, effects::*, ending::*, files::*, follow::*, frames::*,
+pub use crate::{access::*, apps::*, bar::*, boxes::*, calendar::*, canvas::*, clicks::*, config::*, copies::*, custom::*, design::*, designer::*, door::*, drop::*, effects::*, ending::*, files::*, follow::*, frames::*,
     jumplist::*, lang::*, launch::*, app::*, media::*, mixer::*, motion::*, notes::*, notify::*, oldname::*, own::*, panel::*, peek::*, pictures::*, places::*, popup::*, preview::*, render::*, rules::*,
     shell::*, show::*, small::*, sound::*, status::*, tray::*, util::*};
 pub use crate::design_h::*;
@@ -82,6 +82,7 @@ pub struct AppRule {
 
 // ---- launch.cpp
 pub const WM_STARTED: u32 = WM_APP + 7;
+pub const WM_LOOK: u32 = WM_APP + 21; // look at the mouse and the keyboard now, a window has come
 
 // ---- jumplist.cpp
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)] pub enum JumpKind { #[default] Entry, Header, Separator }
