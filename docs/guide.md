@@ -52,9 +52,9 @@ half a minute, it ends them, and they start again in the same way.
 - Apps and files opened from the desktop or from a folder open on the monitor where you clicked. If the app is open already, such as
   a browser that shows a PDF, its window comes along (RustyBar settings > Behaviour can switch that off).
 - The same goes for whatever else you open: a link in a mail, a file from a program, a shortcut with a key, the properties of a
-  file, a question that a program asks. It opens on the monitor where you clicked, or of the window in which you pressed the key.
-  What comes by itself, such as an app that starts with Windows, stays where it likes. RustyBar settings > Apps > Everything else
-  has other choices.
+  file, a question that a program asks, an app that comes back when you click its icon beside the clock. It opens on the monitor
+  where you clicked, or of the window in which you pressed the key. What comes by itself, such as an app that starts with Windows,
+  stays where it likes. RustyBar settings > Apps > Everything else has other choices.
 - A window is put on its monitor before it can be seen, so it does not show on another one first. Two things are beyond that:
   programs with administrator rights, whose windows no other program may move, and Windows' own question whether a program may
   change your device.

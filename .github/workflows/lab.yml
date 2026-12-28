@@ -26,12 +26,17 @@ jobs:
           restore-keys: lab2-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
       - run: rustup toolchain install --no-self-update
       - run: cargo build --release --bin RustyBar --example flash --example testapp --example probe
+      - shell: bash
+        run: |
+          cargo test --release --test quick --no-run
+          cp "$(ls -t target/release/deps/quick-*.exe | head -1)" target/release/examples/quick.exe
       - uses: actions/upload-artifact@v7
         with:
           name: lab
           path: |
             target/release/RustyBar.exe
             target/release/examples/flash.exe
+            target/release/examples/quick.exe
             target/release/examples/testapp.exe
             target/release/examples/probe.exe
           retention-days: 1
@@ -48,6 +53,8 @@ jobs:
           - { os: windows-2025, set: code, screens: "-W 3840 -H 2160 -Scales 150,175" }
           - { os: windows-2025, set: files, screens: "-W 3840 -H 2160 -Scales 150,175" }
           - { os: windows-11-arm, set: files, screens: "-W 3840 -H 2160 -Scales 150,175" }
+          - { os: windows-2025, set: desktop, screens: "-W 3840 -H 2160 -Scales 150,175" }
+          - { os: windows-2025, set: bar, screens: "-W 3840 -H 2160 -Scales 150,175", rules: "other=2" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -60,9 +67,13 @@ jobs:
         shell: powershell
         env: { GH_TOKEN: "${{ github.token }}" }
         run: ./test/windows/second.ps1 ${{ matrix.screens }}
+      - name: Quick tests with two monitors
+        if: matrix.set == 'desktop' || matrix.set == 'code'
+        continue-on-error: true
+        run: ./lab/examples/quick.exe --test-threads=1
       - name: Flash
         shell: powershell
-        run: ./test/windows/flash.ps1 -Set ${{ matrix.set }} -Bar ./lab/RustyBar.exe -Tools ./lab/examples
+        run: ./test/windows/flash.ps1 -Set ${{ matrix.set }} -Bar ./lab/RustyBar.exe -Tools ./lab/examples ${{ matrix.rules && format('-Rules {0}', matrix.rules) }}
       - uses: actions/upload-artifact@v7
         if: always()
         with:

@@ -55,8 +55,21 @@ Windows is the only target. Linux is just where Claude compiles and tests it.
   class of each. `test/folder.sh` tries it with stand-ins that have Explorer's names; the real ones need a real PC.
   What is started by a click or Enter in a folder or on the desktop goes to that monitor too (`g_icon`, `fromIcon`), whichever program shows the window:
   a new one, one that an app kept loaded (`cameBack`), or one that was open and comes to the front (`iconBrings`). A jump back is undone for ten seconds, unless a mouse button or a key such as Ctrl or Windows was used.
-  Against a flash on the other monitor a window is moved before it can be seen (`launchMade`, `launchUnseen`): it is made hidden or cloaked first. One that takes its old place and shows itself
-  in one go cannot be caught from outside. A maximized one is moved without leaving that state (`moveFilling`). Folders open things when the button goes down: `pulling` tells that from a tab being pulled out.
+  A maximized one is moved without leaving that state (`moveFilling`). Folders open things when the button goes down: `pulling` tells that from a tab being pulled out.
+- Whatever is opened goes to the monitor where it was asked for: that of the last click or key within three seconds (`g_acts`, `askedFrom`), of the bar, icon or
+  folder, or of the window that a question belongs to (`dialogHome`). `lookAround` sees clicks and keys; nothing hooks them. "Where the app likes" (`other=6` in
+  `rules.txt`) switches that off; tests that want a window to stay where its program puts it set it.
+- Against a flash on the other monitor `src/door.rs` has a thread of its own that sees every window when it is made and moves it before it is shown. It decides with
+  `Moment` (`launch.rs`), a copy of what the bars know, which they renew with `momentTell`; anything new that decides about a monitor belongs in there, never a `G<T>`.
+  The bars do the rest later (`place`), and `doorSays` tells them what was decided. What both threads change is a `Shared<T>` (`base.rs`).
+  Programs that start listen to nobody, and nearly every way to move a window waits for its program. What does not (found out on real Windows, Wine is not like that):
+  `SetWindowPos` with SWP_NOSENDCHANGING and SWP_NOSIZE moves it at once, though the call itself comes back late, so `moveAtOnce` gives it to a spare thread (`Movers`).
+  Not to a monitor with another scaling: there Windows asks the program first. Until it answers, such a window lies beside all monitors (`Aside`), and `monitorOf` says where it is going.
+  Every call to Windows costs up to 0.1 ms while a program starts: nothing more than needed between a new window and its move. The log line "moved" has both times.
+  A program that puts its window somewhere and shows it in one go is moved about a millisecond later; only code inside every program could do better, which we do not do.
+- Real Windows in the cloud: `.github/workflows/lab.yml` (Actions > Lab > Run workflow) gives a machine of GitHub two monitors (`test/windows/second.ps1`, also with
+  150 % and 175 %), opens files and programs from a folder, the desktop and a bar (`test/windows/flash.ps1`) and tells from `examples/flash.rs` where each window
+  was and for how long, and how often Windows drew it on the wrong monitor. "conhost.exe" there is the machine's own.
 - Bring a minimized window back only through `activateWindow` in `launch.rs`: SW_RESTORE asked twice takes a maximized window out of that state.
   `test/states.sh` tries that with slow apps, and "show desktop" at the outermost pixel. Wine does not tell other programs whether a minimized window was maximized.
 - Without a mouse: in the settings window every control is a stop (`src/designer/stops.rs`): `clicked` makes one, `stop`, `called` and `label` name it, `together` makes a group
@@ -75,7 +88,7 @@ Windows is the only target. Linux is just where Claude compiles and tests it.
 - Ask `listens` (`src/ending.rs`) before a call that waits for another program's window: Windows calls a program hung only after five seconds. A window that has to be
   moved and does not answer is tried again later (`Patience` in `src/launch.rs`, `late` in `src/places.rs`). A window that hangs gets a stand-in of class `Ghost`, which belongs to dwm.exe: `behindGhost`. Windows are closed
   with `askToClose` and programs ended with `endPrograms`, never directly: those with administrator rights need Windows' question, which waits for the person.
-- Nothing that waits belongs on the thread of the bars. Jump lists are read by a `Reader`, and a menu takes what is there after a moment. The mouse hook of the panels has a thread of its own (`clicksTell` in `popup.rs`).
+- Nothing that waits belongs on the thread of the bars; a log line from the door goes through `logLater`. Jump lists are read by a `Reader`, and a menu takes what is there after a moment. The mouse hook of the panels has a thread of its own (`clicksTell` in `popup.rs`).
 - `src/pictures.rs` reads pictures and chosen icons from outside in a helper process with low trust (`--picture`, `--icon`) and keeps them in a format of our
   own; the bars only read that. `custom.rs` is the page for them, `paint.rs` the drawing on it. Never open a file from outside elsewhere.
 - `src/panel.rs` is the window for our own panels (sound, calendar, notifications in `notes.rs`); a new panel is one `PanelKind`. They exist because Windows

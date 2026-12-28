@@ -252,6 +252,65 @@ fn aWindowThatIsNotShownYetMovesUnseen() {
     }
 }
 
+/// Needs two monitors, best with different scaling, and real Windows: in Wine every move waits for the program. While a program is busy, its window leaves
+/// the wrong monitor all the same; it is on the other one as soon as the program listens, and not lost if that takes too long.
+#[test]
+fn theWindowOfABusyProgramLeavesAtOnce() {
+    use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    use windows::Win32::UI::HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
+    unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+        if m == WM_APP { std::thread::sleep(std::time::Duration::from_millis(wp.0 as u64)); }
+        if m == WM_DESTROY { PostQuitMessage(0); }
+        DefWindowProcW(h, m, wp, lp)
+    }
+    unsafe extern "system" fn one(m: HMONITOR, _: HDC, _: *mut RECT, l: LPARAM) -> windows::core::BOOL { (*(l.0 as *mut Vec<HMONITOR>)).push(m); true.into() }
+    let pause = |ms| std::thread::sleep(std::time::Duration::from_millis(ms));
+    unsafe {
+        if GetProcAddress(GetModuleHandleW(windows::core::w!("ntdll.dll")).unwrap(), windows::core::s!("wine_get_version")).is_some() { return; }
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let mut all: Vec<HMONITOR> = Vec::new();
+        let _ = EnumDisplayMonitors(None, None, Some(one), LPARAM(&mut all as *mut _ as isize));
+        if all.len() < 2 { return; }
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), lpszClassName: windows::core::w!("RustyBar.Test.Busy"), ..Default::default() });
+        for busy in [600u64, 3500] { for (from, to) in [(all[0], all[1]), (all[1], all[0])] {
+            let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            assert!(GetMonitorInfoW(from, &mut mi).as_bool());
+            let (tell, told) = std::sync::mpsc::channel();
+            let (x, y) = (mi.rcWork.left + 200, mi.rcWork.top + 150);
+            let thread = std::thread::spawn(move || {
+                SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+                let h = CreateWindowExW(WS_EX_NOACTIVATE, windows::core::w!("RustyBar.Test.Busy"), windows::core::w!("busy"), WS_OVERLAPPEDWINDOW | WS_VISIBLE, x, y, 800, 600, None, None, None, None).unwrap();
+                tell.send(h.0 as isize).unwrap();
+                let mut m = MSG::default();
+                while GetMessageW(&mut m, None, 0, 0).as_bool() { DispatchMessageW(&m); }
+            });
+            let h = HWND(told.recv().unwrap() as *mut _);
+            let place = || { let mut r = RECT::default(); GetWindowRect(h, &mut r).unwrap(); r };
+            let seenOn = |r: &RECT| MonitorFromRect(r, MONITOR_DEFAULTTONULL);
+            assert_eq!(seenOn(&place()), from);
+            pause(100);
+            PostMessageW(Some(h), WM_APP, WPARAM(busy as usize), LPARAM(0)).unwrap();
+            pause(50);
+            assert!(moveAtOnce(h, to));
+            pause(50);
+            assert_ne!(seenOn(&place()), from, "it is still on the wrong monitor");
+            assert_eq!(monitorOf(h), to, "it counts as being on its way");
+            assert!(!moveAtOnce(h, to), "it is on its way already");
+            if busy > 2500 {
+                pause(2200);
+                asideLook(false);
+                pause(50);
+                assert!(!seenOn(&place()).0.is_null(), "it cannot be seen");
+            }
+            pause(busy - if busy > 2500 { 2300 } else { 100 } + 400);
+            assert_eq!(seenOn(&place()), to);
+            assert_eq!(monitorOf(h), to);
+            PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)).unwrap();
+            thread.join().unwrap();
+        } }
+    }
+}
+
 #[test]
 fn aWebAppIsNotItsBrowser() {
     let app = |target: &str, args: &str, id: &str| App { target: w(target), args: w(args), aumid: w(id), ..App::default() };
