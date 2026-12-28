@@ -20,14 +20,26 @@ pub struct WString(pub Vec<u16>);
 pub const NPOS: usize = usize::MAX; // std::wstring::npos
 
 /// Anything a `const std::wstring&` or `const wchar_t*` parameter takes: "literal", &w, w, &w[a..b]
-pub trait Ws { fn ws(&self) -> WString; }
-impl Ws for str { fn ws(&self) -> WString { WString(self.encode_utf16().collect()) } }
-impl Ws for String { fn ws(&self) -> WString { self.as_str().ws() } }
-impl Ws for WString { fn ws(&self) -> WString { self.clone() } }
-impl Ws for [u16] { fn ws(&self) -> WString { WString(self.to_vec()) } }
-impl Ws for HSTRING { fn ws(&self) -> WString { WString(self.to_vec()) } }
-impl<T: Ws + ?Sized> Ws for &T { fn ws(&self) -> WString { (**self).ws() } }
-impl<T: Ws + ?Sized> Ws for &mut T { fn ws(&self) -> WString { (**self).ws() } }
+/// `units` is for looking at it only: a text that is there already is not copied, and a short literal needs no memory of its own
+pub trait Ws {
+    fn ws(&self) -> WString;
+    fn units<R>(&self, f: impl FnOnce(&[u16]) -> R) -> R { f(&self.ws().0) }
+}
+impl Ws for str {
+    fn ws(&self) -> WString { WString(self.encode_utf16().collect()) }
+    fn units<R>(&self, f: impl FnOnce(&[u16]) -> R) -> R {
+        if self.len() > 48 { return f(&self.ws().0); } // never fewer bytes than units
+        let (mut b, mut n) = ([0u16; 48], 0);
+        for c in self.encode_utf16() { b[n] = c; n += 1; }
+        f(&b[..n])
+    }
+}
+impl Ws for String { fn ws(&self) -> WString { self.as_str().ws() } fn units<R>(&self, f: impl FnOnce(&[u16]) -> R) -> R { self.as_str().units(f) } }
+impl Ws for WString { fn ws(&self) -> WString { self.clone() } fn units<R>(&self, f: impl FnOnce(&[u16]) -> R) -> R { f(&self.0) } }
+impl Ws for [u16] { fn ws(&self) -> WString { WString(self.to_vec()) } fn units<R>(&self, f: impl FnOnce(&[u16]) -> R) -> R { f(self) } }
+impl Ws for HSTRING { fn ws(&self) -> WString { WString(self.to_vec()) } fn units<R>(&self, f: impl FnOnce(&[u16]) -> R) -> R { f(self) } }
+impl<T: Ws + ?Sized> Ws for &T { fn ws(&self) -> WString { (**self).ws() } fn units<R>(&self, f: impl FnOnce(&[u16]) -> R) -> R { (**self).units(f) } }
+impl<T: Ws + ?Sized> Ws for &mut T { fn ws(&self) -> WString { (**self).ws() } fn units<R>(&self, f: impl FnOnce(&[u16]) -> R) -> R { (**self).units(f) } }
 /// The same of a literal, shorter: w("text")
 pub fn w(t: impl Ws) -> WString { t.ws() }
 
@@ -52,19 +64,20 @@ impl WString {
     pub fn back(&self) -> u16 { *self.0.last().unwrap() }
     /// find(text, from): NPOS when it is not there
     pub fn find(&self, t: impl Ws, from: usize) -> usize {
-        let t = t.ws();
-        if from > self.0.len() || t.0.len() > self.0.len() - from { return NPOS; }
-        if t.0.is_empty() { return from; }
-        self.0[from..].windows(t.0.len()).position(|x| x == &t.0[..]).map_or(NPOS, |i| i + from)
+        t.units(|t| {
+            if from > self.0.len() || t.len() > self.0.len() - from { return NPOS; }
+            if t.is_empty() { return from; }
+            self.0[from..].windows(t.len()).position(|x| x == t).map_or(NPOS, |i| i + from)
+        })
     }
     /// find(L'c', from)
     pub fn findc(&self, c: char, from: usize) -> usize { if from >= self.0.len() { return NPOS; } self.0[from..].iter().position(|&x| x == c as u32 as u16).map_or(NPOS, |i| i + from) }
-    pub fn rfind(&self, t: impl Ws) -> usize { let t = t.ws(); if t.0.len() > self.0.len() { return NPOS; } (0..=self.0.len() - t.0.len()).rev().find(|&i| self.0[i..i + t.0.len()] == t.0[..]).unwrap_or(NPOS) }
+    pub fn rfind(&self, t: impl Ws) -> usize { t.units(|t| { if t.len() > self.0.len() { return NPOS; } (0..=self.0.len() - t.len()).rev().find(|&i| self.0[i..i + t.len()] == *t).unwrap_or(NPOS) }) }
     pub fn rfindc(&self, c: char) -> usize { self.0.iter().rposition(|&x| x == c as u32 as u16).unwrap_or(NPOS) }
-    pub fn find_first_of(&self, set: impl Ws, from: usize) -> usize { let s = set.ws(); (from..self.0.len()).find(|&i| s.0.contains(&self.0[i])).unwrap_or(NPOS) }
-    pub fn find_first_not_of(&self, set: impl Ws, from: usize) -> usize { let s = set.ws(); (from..self.0.len()).find(|&i| !s.0.contains(&self.0[i])).unwrap_or(NPOS) }
-    pub fn find_last_of(&self, set: impl Ws) -> usize { let s = set.ws(); self.0.iter().rposition(|c| s.0.contains(c)).unwrap_or(NPOS) }
-    pub fn find_last_not_of(&self, set: impl Ws) -> usize { let s = set.ws(); self.0.iter().rposition(|c| !s.0.contains(c)).unwrap_or(NPOS) }
+    pub fn find_first_of(&self, set: impl Ws, from: usize) -> usize { set.units(|s| (from..self.0.len()).find(|&i| s.contains(&self.0[i])).unwrap_or(NPOS)) }
+    pub fn find_first_not_of(&self, set: impl Ws, from: usize) -> usize { set.units(|s| (from..self.0.len()).find(|&i| !s.contains(&self.0[i])).unwrap_or(NPOS)) }
+    pub fn find_last_of(&self, set: impl Ws) -> usize { set.units(|s| self.0.iter().rposition(|c| s.contains(c)).unwrap_or(NPOS)) }
+    pub fn find_last_not_of(&self, set: impl Ws) -> usize { set.units(|s| self.0.iter().rposition(|c| !s.contains(c)).unwrap_or(NPOS)) }
     /// substr(from): panics past the end, where C++ throws
     pub fn substr(&self, from: usize) -> WString { WString(self.0[from..].to_vec()) }
     /// substr(from, count); count may reach past the end, or be NPOS
@@ -72,10 +85,10 @@ impl WString {
     pub fn erase(&mut self, from: usize, n: usize) { let e = from.saturating_add(n).min(self.0.len()); self.0.drain(from..e); }
     pub fn insert(&mut self, at: usize, t: impl Ws) { let t = t.ws(); self.0.splice(at..at, t.0); }
     pub fn replace(&mut self, from: usize, n: usize, t: impl Ws) { let e = from.saturating_add(n).min(self.0.len()); let t = t.ws(); self.0.splice(from..e, t.0); }
-    pub fn starts(&self, t: impl Ws) -> bool { self.0.starts_with(&t.ws().0) }
-    pub fn ends(&self, t: impl Ws) -> bool { self.0.ends_with(&t.ws().0) }
+    pub fn starts(&self, t: impl Ws) -> bool { t.units(|t| self.0.starts_with(t)) }
+    pub fn ends(&self, t: impl Ws) -> bool { t.units(|t| self.0.ends_with(t)) }
     /// compare(from, n, text) == 0
-    pub fn isAt(&self, from: usize, n: usize, t: impl Ws) -> bool { from <= self.0.len() && self.0[from..from.saturating_add(n).min(self.0.len())] == t.ws().0[..] }
+    pub fn isAt(&self, from: usize, n: usize, t: impl Ws) -> bool { from <= self.0.len() && t.units(|t| self.0[from..from.saturating_add(n).min(self.0.len())] == *t) }
     /// _wtoi
     pub fn toi(&self) -> i32 { wtoi(&self.0) }
     pub fn text(&self) -> String { String::from_utf16_lossy(&self.0) }
@@ -112,7 +125,7 @@ impl PartialEq<str> for WString { fn eq(&self, o: &str) -> bool { self.0.iter().
 impl PartialEq<&str> for WString { fn eq(&self, o: &&str) -> bool { *self == **o } }
 impl<T: Ws> Add<T> for WString { type Output = WString; fn add(mut self, t: T) -> WString { self += t; self } }
 impl<T: Ws> Add<T> for &WString { type Output = WString; fn add(self, t: T) -> WString { self.clone() + t } }
-impl<T: Ws> AddAssign<T> for WString { fn add_assign(&mut self, t: T) { self.0.extend_from_slice(&t.ws().0) } }
+impl<T: Ws> AddAssign<T> for WString { fn add_assign(&mut self, t: T) { t.units(|t| self.0.extend_from_slice(t)) } }
 
 /// Text with something put into it: ws!("{} of {}", a, b)
 #[macro_export] macro_rules! ws { ($($t:tt)*) => { $crate::base::WString::from(format!($($t)*)) } }
@@ -204,7 +217,7 @@ impl<T> Drop for Lent<'_, T> {
     crate::util::logLine(&line);
     if cfg!(debug_assertions) { panic!("{line}"); }
 }
-impl<T: Ws> Ws for Lent<'_, T> { fn ws(&self) -> WString { (**self).ws() } }
+impl<T: Ws> Ws for Lent<'_, T> { fn ws(&self) -> WString { (**self).ws() } fn units<R>(&self, f: impl FnOnce(&[u16]) -> R) -> R { (**self).units(f) } }
 /// The same for a value that needs code to be made: static X: L<T> = L::new(|| ...); made at its first use
 pub struct L<T: 'static>(G<Option<T>>, fn() -> T);
 impl<T> L<T> {

@@ -126,19 +126,31 @@ pub fn webAppIds(a: &App, pins: &[Pins]) -> Option<Vec<WString>> {
     if a.aumid.find("_crx_", 0) != NPOS && !ids.contains(&a.aumid) { ids.push(a.aumid.clone()); }
     web.then_some(ids)
 }
+/// The same text, whatever the size of its letters. Nothing is copied: the bars compare apps thousands of times for one picture.
+pub fn sameLetters(a: &[u16], b: &[u16]) -> bool {
+    fn small(c: u16) -> u16 {
+        if c < 128 { return (c as u8).to_ascii_lowercase() as u16; }
+        let mut one = [c];
+        unsafe { CharLowerBuffW(&mut one); } // as lower() does
+        one[0]
+    }
+    a.len() == b.len() && a.iter().zip(b).all(|(&x, &y)| x == y || small(x) == small(y))
+}
+/// Folder and name of a path, like dirName and baseName
+fn parted(path: &[u16]) -> (&[u16], &[u16]) {
+    match path.iter().rposition(|&c| c == b'\\' as u16 || c == b'/' as u16) { Some(i) => (&path[..i], &path[i + 1..]), None => (&[], path) }
+}
 pub fn sameApp(pin: &App, run: &App) -> bool {
-    if !pin.aumid.empty() && lower(&pin.aumid) == lower(&run.aumid) { return true; }
+    if !pin.aumid.empty() && sameLetters(&pin.aumid, &run.aumid) { return true; }
     if isWebApp(pin) || isWebApp(run) { return isWebApp(pin) && isWebApp(run) && pin.args == run.args && !pin.args.empty(); }
     if isStoreApp(pin) && isStoreApp(run) { return false; }
-    let (a, b) = (lower(&pin.target), lower(&run.target));
-    if a.empty() || b.empty() || baseName(&b) == "applicationframehost.exe" { return false; }
-    if a == b { return true; }
+    let (a, b) = (&pin.target[..], &run.target[..]);
+    let ((dirA, nameA), (dirB, nameB)) = (parted(a), parted(b));
+    if a.is_empty() || b.is_empty() || "applicationframehost.exe".units(|n| sameLetters(nameB, n)) { return false; }
+    if sameLetters(a, b) { return true; }
     // Discord, Slack and similar start through a program one folder above the real one.
-    if baseName(&a) == "update.exe" || (baseName(&a) == baseName(&b) && dirName(&a) == dirName(dirName(&b))) {
-        let d = dirName(&a) + "\\";
-        return b.starts(&d);
-    }
-    false
+    ("update.exe".units(|n| sameLetters(nameA, n)) || (sameLetters(nameA, nameB) && sameLetters(dirA, parted(dirB).0))) &&
+        b.len() > dirA.len() && b[dirA.len()] == b'\\' as u16 && sameLetters(&b[..dirA.len()], dirA)
 }
 
 pub fn resolveShortcut(lnk: &WString) -> App {

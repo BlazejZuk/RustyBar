@@ -275,3 +275,45 @@ fn aPictureInFullSizeHasNoInvisibleEdges() {
     let own = withoutEdges(&r, SIZE::default(), 96);
     assert!(own.top == 100 && own.left > 93 && own.left < 110 && own.right < 507 && own.bottom < 407);
 }
+
+/// How apps were compared until 0.26, with copies in small letters
+fn sameAppByCopies(pin: &App, run: &App) -> bool {
+    let web = |a: &App| a.aumid.text().contains("_crx_") || a.args.text().contains("--app-id=");
+    let store = |a: &App| a.aumid.text().contains('!');
+    if !pin.aumid.empty() && lower(&pin.aumid) == lower(&run.aumid) { return true; }
+    if web(pin) || web(run) { return web(pin) && web(run) && pin.args == run.args && !pin.args.empty(); }
+    if store(pin) && store(run) { return false; }
+    let (a, b) = (lower(&pin.target), lower(&run.target));
+    if a.empty() || b.empty() || baseName(&b) == "applicationframehost.exe" { return false; }
+    if a == b { return true; }
+    if baseName(&a) == "update.exe" || (baseName(&a) == baseName(&b) && dirName(&a) == dirName(dirName(&b))) { return b.starts(dirName(&a) + "\\"); }
+    false
+}
+#[test]
+fn appsAreTheSameWhateverTheSizeOfTheirLetters() {
+    let targets = ["", "x.exe", "C:\\x.exe", "C:\\Programy\\ŻÓŁĆ\\Gęś.exe", "c:\\programy\\żółć\\GĘŚ.EXE", "C:\\Programy\\ŻÓŁĆ\\app-1.2\\Gęś.exe", "C:\\Programy\\ŻÓŁĆ\\Update.exe", "C:\\Programy\\ŻÓŁĆowy\\Gęś.exe",
+                   "C:/a/b.exe", "C:/a/1/b.exe", "\\b.exe", "Update.exe", "\\Update.exe", "C:\\Windows\\System32\\ApplicationFrameHost.exe", "C:\\Windows\\explorer.exe", "C:\\Δ\\Σ.exe", "c:\\δ\\σ.exe", "C:\\\u{1F980}\\i.exe", "C:\\\u{1F980}\\I.exe", "C:\\İ\\ı.exe"];
+    let ids = ["", "Company.App", "company.APP", "Chrome._crx_abc", "Store.App_x!App", "store.app_X!app", "Store.Other_x!App"];
+    let args = ["", "--app-id=abc", "--APP-ID=abc", "--profile=1 --app-id=abc"];
+    let mut all = vec![];
+    for t in targets { for i in ids { for a in args { all.push(App { target: w(t), aumid: w(i), args: w(a), ..Default::default() }); } } }
+    let mut same = 0;
+    for a in &all { for b in &all {
+        assert_eq!(sameApp(a, b), sameAppByCopies(a, b), "{a:?} and {b:?}");
+        same += sameApp(a, b) as i32;
+    } }
+    assert!(same > all.len() as i32);
+}
+#[test]
+fn looksIntoTextsWithoutCopying() {
+    let long = "a literal that is longer than the room on the stack, żółć and all";
+    let t = w("x ") + long + " y";
+    assert_eq!((t.find(long, 0), t.find("żółć", 0), t.rfind(long), t.find("", 3), t.find("nothing", 0)), (2, 55, 2, 3, NPOS));
+    assert!(t.starts("x ") && t.ends(" y") && !t.ends("long text that is not there at the end of it, at all") && t.isAt(2, 3, "a l") && w("ab").ends("ab"));
+    assert_eq!((w("a\\b/c").find_last_of("\\/"), w("  a ").find_first_not_of(" ", 0), w("  a ").find_last_not_of(" ")), (3, 2, 2));
+    let mut twice = w("ab");
+    let same = twice.clone();
+    twice += &same;
+    twice += "\u{1F980}";
+    assert_eq!(twice, "abab\u{1F980}");
+}
