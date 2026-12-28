@@ -834,11 +834,15 @@ pub fn moveAtOnce(h: HWND, to: HMONITOR) -> bool {
     static newest: Shared<(u64, BTreeMap<usize, u64>)> = Shared::new((0, BTreeMap::new()));
     let mine = newest.change(|n| { n.0 += 1; n.1.insert(key(h), n.0); n.0 });
     let it = (Sent(from), Sent(to), Sent(h), Sent(a), Sent(b), Sent(r));
+    let made = std::time::Instant::now(); // DEBUG
     let job = move || {
+        let begun = made.elapsed().as_micros(); // DEBUG
         let (from, to, h, a, b, r) = (it.0.take(), it.1.take(), it.2.take(), it.3.take(), it.4.take(), it.5.take());
         let n = if unsafe { IsZoomed(h) }.as_bool() { filling(&r, &a, &b, dpiOf(from), dpiOf(to)) } else { placeOn(&r, &a.rcWork, &b.rcWork, 96, 96, false) };
         if let Some(p) = aside { putAside(h, (r.left, r.top), p, to); }
+        let set = made.elapsed().as_micros(); // DEBUG
         jumpTo(h, n.left, n.top);
+        let end = made.elapsed().as_micros(); logLater(move || format!("LAPS mover begun {begun} set {set} back {end}")); // DEBUG
         if aside.is_some() { asideEnds(h, 0); }
         let last = newest.change(|n| if n.1.get(&key(h)) == Some(&mine) { n.1.remove(&key(h)) } else { None }).is_some();
         if last && unsafe { IsWindow(Some(h)) }.as_bool() && monitorOf(h) == to { settle(h, &r, &a, &b, dpiOf(from), dpiOf(to)); }

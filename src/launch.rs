@@ -613,6 +613,8 @@ impl Moment {
         let pid = pidOf(h);
         startedBy(pid, t.pid) || startedBy(t.pid, pid)
     }
+    /// Whether another key than Enter can be the reason that this window came
+    pub fn byKey(&self, home: &Home) -> bool { self.rules.other == 0 && (home.mon.0.is_null() || home.why == "opened by itself") }
     pub fn insists(&self) -> i32 { self.rules.insist }
     pub fn tell(&self, h: HWND) -> String { // DEBUG
         let (n, i, pid) = (ticks(), self.asked.icon, pidOf(h));
@@ -876,11 +878,11 @@ fn lookAgain(new: HWND) {
 /// The same for the thread at the door
 pub static g_laps: std::sync::Mutex<(Option<std::time::Instant>, String)> = std::sync::Mutex::new((None, String::new())); // DEBUG
 pub fn lap(n: &str) { let mut l = g_laps.lock().unwrap(); let t = std::time::Instant::now(); if n.is_empty() { *l = (Some(t), String::new()); return; } if let Some(o) = l.0 { let d = (t - o).as_micros(); if d >= 20 { l.1 += &format!(" {n} {d}"); } l.0 = Some(std::time::Instant::now()); } } // DEBUG
-pub fn lookFor(new: HWND) {
+pub fn lookFor(new: HWND, keys: bool) {
     let Some(p) = momentLast() else { return };
-    let open = || p.windows.iter().filter(|w| isAppWindow(w.0, false)).map(|w| key(w.0)).collect(); // quicker than to ask Windows for all
+    let open = || p.windows.iter().filter(|w| unsafe { IsWindowVisible(w.0) }.as_bool()).map(|w| key(w.0)).collect(); // the bars list only those that can be seen, and this is quick
     lap("lookfor"); // DEBUG
-    lookAround(p.fronts, &|h| p.known.contains(&key(h)), &open);
+    lookAround(p.fronts, &|h| p.known.contains(&key(h)), &open, keys);
     lap("rest"); // DEBUG
     wasNotThere(new);
 }
@@ -914,8 +916,9 @@ static g_presses: Shared<(u64, bool)> = Shared::new((0, false)); // how many the
 /// Apps opened from an icon or the menu of the desktop, or from a folder, belong to that monitor too. There is no event for a click there, so this
 /// looks at the mouse buttons and at what is under the pointer. The bars do it a few times a second, and the door when a window has come: whoever is
 /// first sees a press, and both know of it then. fronts: what was in front as far as is known; known: whether that window was
-/// there before; open: the windows that can be seen.
-fn lookAround(fronts: [HWND; 2], known: &dyn Fn(HWND) -> bool, open: &dyn Fn() -> BTreeSet<usize>) {
+/// there before; open: the windows that can be seen; keys: also at those besides Enter. To ask for thirty of them takes two milliseconds while a program
+/// starts, and only few windows are due to one.
+fn lookAround(fronts: [HWND; 2], known: &dyn Fn(HWND) -> bool, open: &dyn Fn() -> BTreeSet<usize>, keys: bool) {
     let mut look = match g_look.try_lock() { Ok(l) => l, Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(), Err(_) => return };
     // The lowest bit: pressed and let go again since the last look.
     let (left, right) = unsafe { (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16, GetAsyncKeyState(VK_RBUTTON.0 as i32) as u16) };
@@ -929,13 +932,13 @@ fn lookAround(fronts: [HWND; 2], known: &dyn Fn(HWND) -> bool, open: &dyn Fn() -
     let fg = unsafe { GetForegroundWindow() };
     let front = [fg, fronts[0], fronts[1]].into_iter().find(|&f| known(f)).unwrap_or(fg);
     lap("front"); // DEBUG
-    let kp = keyPressed(&mut look.down); lap("keys"); // DEBUG
+    let kp = keys && keyPressed(&mut look.down); lap("keys"); // DEBUG
     if kp || press || enter { acted(press, front); }
     lap("acted"); // DEBUG
     if enter && isFolder(front) { iconUsed(monitorOf(front), front, open); }
-    if [VK_MENU, VK_LWIN, VK_RWIN].into_iter().any(held) { iconLeft(); g_fromDesktop.set(false); } // to another window by keyboard
-    if down || press || [VK_MENU, VK_LWIN, VK_RWIN, VK_CONTROL, VK_SHIFT, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2].into_iter().any(held) { g_hand.set(ticks()); }
-    if press || down || held(VK_LWIN) || held(VK_RWIN) { g_pressed.set(ticks()); }
+    if keys && [VK_MENU, VK_LWIN, VK_RWIN].into_iter().any(held) { iconLeft(); g_fromDesktop.set(false); } // to another window by keyboard
+    if down || press || (keys && [VK_MENU, VK_LWIN, VK_RWIN, VK_CONTROL, VK_SHIFT, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2].into_iter().any(held)) { g_hand.set(ticks()); }
+    if press || down || (keys && (held(VK_LWIN) || held(VK_RWIN))) { g_pressed.set(ticks()); }
     if g_startMon.v().0.is_null() { g_fromDesktop.set(false); }
     lap("held"); // DEBUG
     if !press { return; }
@@ -978,7 +981,7 @@ fn lookAround(fronts: [HWND; 2], known: &dyn Fn(HWND) -> bool, open: &dyn Fn() -
 pub fn launchDesktopTick() {
     static seen: G<u64> = G::new(0);
     static front: G<HWND> = G::new(NO_WINDOW);
-    lookAround(g_fronts.v(), &|h| g_known.get().contains(&key(h)), &appWindowsNow);
+    lookAround(g_fronts.v(), &|h| g_known.get().contains(&key(h)), &appWindowsNow, true);
     let (n, left) = g_presses.v();
     let fg = unsafe { GetForegroundWindow() };
     let other = fg != front.v();
