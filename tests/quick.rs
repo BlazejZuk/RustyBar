@@ -168,6 +168,7 @@ fn everySettingIsExplained() {
 /// Needs two monitors and says nothing with one. The window is never seen: it stays hidden, or cloaked as those of store apps are before they show.
 #[test]
 fn aWindowThatIsNotShownYetMovesUnseen() {
+    ownFolder();
     use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CLOAK};
     use windows::Win32::UI::HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
     unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -284,6 +285,7 @@ fn theWindowOfABusyProgramLeavesAtOnce() {
         DefWindowProcW(h, m, wp, lp)
     }
     unsafe extern "system" fn one(m: HMONITOR, _: HDC, _: *mut RECT, l: LPARAM) -> windows::core::BOOL { (*(l.0 as *mut Vec<HMONITOR>)).push(m); true.into() }
+    ownFolder(); // it may write into the log
     let pause = |ms| std::thread::sleep(std::time::Duration::from_millis(ms));
     unsafe {
         if GetProcAddress(GetModuleHandleW(windows::core::w!("ntdll.dll")).unwrap(), windows::core::s!("wine_get_version")).is_some() { return; }
