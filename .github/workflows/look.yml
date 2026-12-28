@@ -12,16 +12,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: [leaner, now]
+        version: [leaner]
     runs-on: windows-2025
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: actions/download-artifact@v8
-        with: { name: real, path: ., run-id: 52206059932, github-token: "${{ github.token }}" }
+        with: { name: real, path: ., run-id: 52216297820, github-token: "${{ github.token }}" }
       - shell: powershell
         env: { GH_TOKEN: "${{ github.token }}" }
         run: ./test/windows/prepare.ps1
-      - shell: bash
-        run: set +e; [ ${{ matrix.version }} = now ] && cp now/RustyBar.exe RustyBar.exe; timeout 200 bash .github/look/traylook.sh 2>&1; true
+      - shell: powershell
+        run: ./.github/look/monitor.ps1
