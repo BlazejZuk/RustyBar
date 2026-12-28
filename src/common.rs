@@ -11,7 +11,7 @@ pub use windows::Win32::Foundation::*;
 pub use windows::Win32::Graphics::Gdi::*;
 pub use windows::Win32::UI::WindowsAndMessaging::*;
 
-pub use crate::{access::*, apps::*, bar::*, boxes::*, calendar::*, canvas::*, clicks::*, config::*, copies::*, custom::*, design::*, designer::*, drop::*, effects::*, ending::*, files::*, follow::*, frames::*,
+pub use crate::{access::*, apps::*, ask::*, bar::*, boxes::*, calendar::*, canvas::*, clicks::*, config::*, copies::*, custom::*, design::*, designer::*, drop::*, effects::*, ending::*, files::*, follow::*, frames::*,
     jumplist::*, lang::*, launch::*, app::*, media::*, mixer::*, motion::*, notes::*, notify::*, oldname::*, own::*, panel::*, peek::*, pictures::*, places::*, popup::*, preview::*, render::*, rules::*,
     shell::*, show::*, small::*, sound::*, status::*, tray::*, util::*};
 pub use crate::design_h::*;
@@ -79,6 +79,9 @@ pub struct AppRule {
     pub place: i32,       // one of appPlaces()
     pub strict: bool,     // also when it is opened from the bar of another monitor
 }
+
+// ---- ask.rs
+pub const WM_ASKED: u32 = WM_APP + 10;
 
 // ---- launch.cpp
 pub const WM_STARTED: u32 = WM_APP + 7;

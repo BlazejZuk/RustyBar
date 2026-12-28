@@ -476,8 +476,20 @@ pub fn appName(a: &App) -> WString {
         }
     }
     let key = &a.target + "|" + &a.aumid;
-    if let Some(n) = g_names.get().get(&key) { return n.clone(); }
-    if g_names.get().len() > 500 { g_names.get().clear(); }
+    let kept = g_names.get().get(&key).cloned();
+    let mut out = kept.unwrap_or_else(|| {
+        let b = a.clone();
+        match askShell(&(w("name|") + &key), move || Answer::Name(nameInShell(&b))) {
+            Some(Answer::Name(n)) => { nameKeep(key, n.clone()); n }
+            _ => a.name.clone(), // it comes later
+        }
+    });
+    if let Some(n) = &near_ { if baseName(&target) != baseName(lower(&n.target)) && lower(&out).find("helper", 0) != NPOS { out = n.name.clone(); } }
+    out
+}
+fn nameKeep(key: WString, n: WString) { let mut all = g_names.get(); if all.len() > 500 { all.clear(); } all.insert(key, n); }
+/// On any thread, and it can take long
+fn nameInShell(a: &App) -> WString {
     let mut out = WString::new();
     const about: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_values(0x0CEF7D53, 0xFA64, 0x11D1, [0xA2, 0x03, 0x00, 0x00, 0xF8, 0x1F, 0xED, 0xEE]), pid: 3 }; // what the program file says it is
     for k in 0..2 {
@@ -494,8 +506,6 @@ pub fn appName(a: &App) -> WString {
         }
     }
     if out.empty() || out.size() > 60 { out = a.name.clone(); }
-    if let Some(n) = &near_ { if baseName(&target) != baseName(lower(&n.target)) && lower(&out).find("helper", 0) != NPOS { out = n.name.clone(); } }
-    g_names.get().insert(key, out.clone());
     out
 }
 static g_icons: G<BTreeMap<WString, (BitmapPtr, u64)>> = G::new(BTreeMap::new()); // the cache of appIcon, and when it was asked
@@ -504,6 +514,24 @@ fn iconKept(key: &WString) -> Option<BitmapPtr> {
     let all = g_icons.get();
     let (b, at) = all.get(key)?;
     (b.is_some() || unsafe { GetTickCount64() }.wrapping_sub(*at) < 20000).then(|| b.clone())
+}
+/// The icon that this finds; None also while it is still being looked for
+fn iconAsked(key: WString, find: impl FnOnce() -> BitmapPtr + Send + 'static) -> BitmapPtr {
+    if let Some(b) = iconKept(&key) { return b; }
+    let b = match askShell(&(w("icon|") + &key), move || Answer::Icon(find())) { Some(Answer::Icon(b)) => b, _ => None };
+    iconKeep(key, b.clone());
+    b
+}
+fn iconKeep(key: WString, b: BitmapPtr) { g_icons.get().insert(key, (b, unsafe { GetTickCount64() })); }
+/// WM_ASKED: what the shell has said about icons and names since the last time. false: nothing that is still wanted
+pub fn appsAnswered() -> bool {
+    let all = asked();
+    let any = !all.is_empty();
+    for (key, a) in all {
+        let key = key.substr(5); // without "icon|" or "name|"
+        match a { Answer::Icon(b) => iconKeep(key, b), Answer::Name(n) => nameKeep(key, n) }
+    }
+    any
 }
 fn shellIcon(path: &WString, px: i32) -> BitmapPtr {
     unsafe {
@@ -520,11 +548,9 @@ pub fn webAppIcon(a: &App, px: i32) -> BitmapPtr {
     if let Some(own) = ownIcon(a, px) { return Some(own); }
     ids.iter().find_map(|id| {
         let key = w("|") + id + "|" + ws!("{}", px);
-        if let Some(b) = iconKept(&key) { return b; }
-        #[cfg(not(RUSTYBAR_TEST))] let b = shellIcon(&(w("shell:AppsFolder\\") + id), px);
-        #[cfg(RUSTYBAR_TEST)] let b = bitmapOf(&vec![0xFFFF0033; (px * px) as usize], px, px); // Wine knows no installed apps
-        g_icons.get().insert(key, (b.clone(), unsafe { GetTickCount64() }));
-        b
+        #[cfg(not(RUSTYBAR_TEST))] let find = { let path = w("shell:AppsFolder\\") + id; move || shellIcon(&path, px) };
+        #[cfg(RUSTYBAR_TEST)] let find = move || bitmapOf(&vec![0xFFFF0033; (px * px) as usize], px, px); // Wine knows no installed apps
+        iconAsked(key, find)
     })
 }
 pub fn isBrowsersApp(a: &App) -> bool { webAppIds(a, &g_cfg.get().pins).is_some() }
@@ -532,25 +558,23 @@ pub fn appIcon(a: &App, px: i32) -> BitmapPtr {
     if let Some(own) = ownIcon(a, px) { return Some(own); }
     if let Some(b) = webAppIcon(a, px) { return Some(b); }
     let key = &a.target + "|" + &a.aumid + "|" + ws!("{}", px);
-    if let Some(b) = iconKept(&key) { return b; }
-    let mut out: BitmapPtr = None;
-    // Installed apps are looked up by app ID first, which gives the right icon
-    // for store apps, web apps and apps started through an updater.
-    for p in [if a.aumid.empty() { WString::new() } else { w("shell:AppsFolder\\") + &a.aumid }, a.target.clone()] {
-        if p.empty() || out.is_some() { continue; }
-        out = shellIcon(&p, px);
-    }
-    if out.is_none() && !a.target.empty() {
+    let a = a.clone();
+    iconAsked(key, move || {
+        // Installed apps are looked up by app ID first, which gives the right icon
+        // for store apps, web apps and apps started through an updater.
+        for p in [if a.aumid.empty() { WString::new() } else { w("shell:AppsFolder\\") + &a.aumid }, a.target.clone()] {
+            if p.empty() { continue; }
+            if let Some(b) = shellIcon(&p, px) { return Some(b); }
+        }
+        if a.target.empty() { return None; }
         unsafe {
             let mut fi = SHFILEINFOW::default();
-            if SHGetFileInfoW(&a.target.h(), FILE_FLAGS_AND_ATTRIBUTES(0), Some(&mut fi), std::mem::size_of::<SHFILEINFOW>() as u32, SHGFI_ICON | SHGFI_LARGEICON) != 0 && !fi.hIcon.0.is_null() {
-                out = iconToBitmap(fi.hIcon);
-                let _ = DestroyIcon(fi.hIcon);
-            }
+            if SHGetFileInfoW(&a.target.h(), FILE_FLAGS_AND_ATTRIBUTES(0), Some(&mut fi), std::mem::size_of::<SHFILEINFOW>() as u32, SHGFI_ICON | SHGFI_LARGEICON) == 0 || fi.hIcon.0.is_null() { return None; }
+            let out = iconToBitmap(fi.hIcon);
+            let _ = DestroyIcon(fi.hIcon);
+            out
         }
-    }
-    g_icons.get().insert(key, (out.clone(), unsafe { GetTickCount64() }));
-    out
+    })
 }
 
 fn windowIcon(h: HWND, a: &App, now: &BitmapPtr, is: &mut usize) -> BitmapPtr { // now: made from is, and kept if the window still has that one

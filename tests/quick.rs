@@ -317,3 +317,24 @@ fn looksIntoTextsWithoutCopying() {
     twice += "\u{1F980}";
     assert_eq!(twice, "abab\u{1F980}");
 }
+
+#[test]
+fn aDriveThatDoesNotAnswerHoldsUpNobody() {
+    use rb::ask::*;
+    use std::time::{Duration, Instant};
+    let name = |a: Option<Answer>| match a { Some(Answer::Name(n)) => n.to_string(), Some(_) => "an icon".into(), None => "later".into() };
+    let slow = |ms: u64| move || { std::thread::sleep(Duration::from_millis(ms)); Answer::Name(ws!("after {}", ms)) };
+    assert_eq!(name(askShell(&w("a"), slow(300))), "after 300"); // the designer waits
+    askLater(true);
+    assert_eq!(name(askShell(&w("b"), slow(1))), "after 1"); // so does a bar, for a moment
+    let start = Instant::now();
+    assert_eq!(name(askShell(&w("c"), slow(900))), "later");
+    assert_eq!(name(askShell(&w("c"), slow(900))), "later"); // asked only once
+    for i in 0..3 { assert_eq!(name(askShell(&ws!("d{}", i), slow(700))), "later"); } // and nobody waits for the next ones
+    assert!(start.elapsed() < Duration::from_millis(500), "{:?}", start.elapsed());
+    std::thread::sleep(Duration::from_millis(1300)); // all four at the same time
+    let mut all: Vec<String> = asked().into_iter().map(|(k, a)| format!("{k}: {}", name(Some(a)))).collect();
+    all.sort();
+    askLater(false);
+    assert_eq!(all, ["c: after 900", "d0: after 700", "d1: after 700", "d2: after 700"]);
+}
