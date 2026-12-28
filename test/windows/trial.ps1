@@ -35,6 +35,6 @@ Start-Process $trial 'suspend explorer.exe 12' -NoNewWindow; & $trial answers 18
 stop-bar; log-of 'Explorer stands still for 12 s while a program changes its tray icon' 'slow: message|tray|error'
 
 pins (@('\\10.255.255.1\apps\one.exe') + $apps[0..3])
-Start-Process $Bar '--quiet'; Start-Sleep 2; & $trial answers 75; stop-bar; log-of 'a pin on a network drive that is not there' 'slow: message'
+Start-Process $Bar '--quiet'; Start-Sleep 2; & $trial answers 75; & $trial settings $Bar; stop-bar; log-of 'a pin on a network drive that is not there' 'slow: message'
 pins $apps[0..3]
 $apps | ForEach-Object { Get-Process ([IO.Path]::GetFileNameWithoutExtension($_)) -ErrorAction SilentlyContinue | Stop-Process -Force }

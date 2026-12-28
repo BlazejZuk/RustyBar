@@ -4,6 +4,7 @@
 //   trial icon <ms> <seconds>            has a tray icon and changes its text every so many ms; tells how long Windows took for that
 //   trial suspend <program> <seconds>    stops that program and lets it go on
 //   trial events <seconds>               counts what the hooks and the shell hook of a taskbar hear
+//   trial settings <exe>                 how long the settings window takes to appear
 //   trial churn <seconds>                opens and closes windows and tray icons all the time
 //   trial counts <what>                  handles, GDI and user objects, threads and memory of RustyBar
 //   trial close                          ends RustyBar as Exit does
@@ -111,6 +112,12 @@ fn main() { unsafe {
             while seconds() - t < num(2) { pump(5); }
             for (e, n) in g_heard.get().iter() { println!("event {e:04x}: {} heard, {} about a window with a button", n.0, n.1); }
             for (e, n) in g_shell.get().iter() { println!("shell hook {e:04x}: {n}"); }
+        }
+        "settings" => {
+            let t = seconds();
+            let _ = std::process::Command::new(&a[2]).arg("--settings").spawn();
+            while seconds() - t < 90.0 && !FindWindowW(wz!("RustyBar.Designer"), None).is_ok_and(|h| IsWindowVisible(h).as_bool()) { Sleep(10); }
+            println!("the settings window appears after {:.1} s", seconds() - t);
         }
         "churn" => {
             let (t, mut n) = (seconds(), 0);
