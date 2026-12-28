@@ -893,8 +893,11 @@ pub fn restores(h: HWND, b: &MONITORINFO) {
         if from != to { restoresThere(h, &a, b, dpiOf(from), dpiOf(to), WINDOWPLACEMENT_FLAGS(0)); }
     }
 }
-/// After a window was moved that could not be seen: what counts only for one that can
-pub fn settleShown(h: HWND) { if let Some(b) = info(unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) }) { let h = Sent(h); let b = Sent(b); std::thread::spawn(move || restores(h.take(), &b.take())); } }
+/// After a window was moved that could not be seen: what counts only for one that can. For one that is still on its way it comes when it arrives.
+pub fn settleShown(h: HWND) {
+    if headsFor(h).is_some() { return; }
+    if let Some(b) = info(unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) }) { let h = Sent(h); let b = Sent(b); std::thread::spawn(move || restores(h.take(), &b.take())); }
+}
 fn restoresThere(h: HWND, a: &MONITORINFO, b: &MONITORINFO, dpiFrom: u32, dpiTo: u32, flags: WINDOWPLACEMENT_FLAGS) -> bool {
     let mut wp = placement();
     let inset = |m: &MONITORINFO| (m.rcWork.left - m.rcMonitor.left, m.rcWork.top - m.rcMonitor.top); // that place is counted from the work area
