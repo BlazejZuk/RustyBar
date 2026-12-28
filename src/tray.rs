@@ -436,6 +436,7 @@ pub fn trayKeepFront() {
 
 pub fn trayTick() -> bool {
     static n: G<i32> = G::new(0);
+    trayNews(); // Windows can lose the message about them, when its queue is full
     let there = |h: HWND| unsafe { IsWindow(Some(h)).as_bool() };
     let mut changed = g_trayIcons.keep(|t| there(t.hwnd));
     known().retain(|k| there(k.0.hwnd));
