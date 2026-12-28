@@ -45,11 +45,12 @@ fn main() { unsafe {
         "front" => {
             let h = FindWindowW(None, &ws!("{}", a[1]).h()).unwrap_or_default();
             let (me, front) = (GetCurrentThreadId(), GetWindowThreadProcessId(GetForegroundWindow(), None));
+            mouse(MOUSE_EVENT_FLAGS(0), 0); // whoever sent the last input may do it
             let _ = AttachThreadInput(me, front, true); // or Windows would only let its button blink
             let _ = SetForegroundWindow(h);
             let _ = AttachThreadInput(me, front, false);
             Sleep(100);
-            if GetForegroundWindow() != h { println!("  could not bring {} to the front", a[1]); }
+            if GetForegroundWindow() != h { println!("  could not bring {} to the front, window {:x}", a[1], h.0 as usize); }
             return;
         }
         "send" => { for i in 0..n(1) { mouse(MOUSEEVENTF_LEFTDOWN, 0); Sleep((30 + i * 37 % 81) as u32); mouse(MOUSEEVENTF_LEFTUP, 0); Sleep((250 + i * 53 % 170) as u32); } println!("pressed {} times", n(1)); return; }

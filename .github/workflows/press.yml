@@ -3,7 +3,7 @@ name: Press
 on:
   push:
     branches: [claude/approach-audit]
-    paths: ['.github/workflows/press.yml', 'examples/press.rs', 'test/windows/press.ps1']
+    paths: ['.github/workflows/press.yml', 'test/windows/press.ps1']
 permissions:
   contents: read
 env:

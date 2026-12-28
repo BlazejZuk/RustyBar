@@ -44,3 +44,4 @@ jobs:
           sed -i '/"an app that is open comes along"/s/player; check/player; "$PRESS" front Player; sleep 1; check/' test/folder.sh; grep -c 'front Player' test/folder.sh
           PARTS=${{ matrix.parts }} timeout 700 bash test/folder.sh 2>&1 | grep -av "^12-"
           echo LOG; tail -c 60000 "$APPDATA/RustyBar/log.txt"; true
+# window really in front, second try
