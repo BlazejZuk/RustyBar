@@ -17,6 +17,7 @@ unsafe fn pump(ms: u32) { let mut m = MSG::default(); while PeekMessageW(&mut m,
 unsafe extern "system" fn windowProc(h: HWND, m: u32, wp: WPARAM, l: LPARAM) -> LRESULT {
     static n: G<i32> = G::new(0);
     if m == WM_TIMER { n.set(n.v() + 1); let _ = SetWindowTextW(h, &ws!("Changing {}", n.v()).h()); return LRESULT(0); }
+    if m == WM_APP { println!("  the icon hears message {:x}", l.0 as u32 & 0xFFFF); }
     if m == WM_DESTROY { PostQuitMessage(0); }
     DefWindowProcW(h, m, wp, l)
 }
