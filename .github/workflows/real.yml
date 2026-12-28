@@ -1,4 +1,4 @@
-# The tests written for simulated monitors, on real Windows with two monitors.
+# The tests written for simulated monitors, on real Windows with two monitors. Last for 0.28.1.
 name: Real Windows
 on:
   push:
