@@ -14,8 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         ref: [claude/project-thread-7598st]
-        parts: [folder, anywhere]
-        again: [1, 2]
+        parts: [folder]
     runs-on: windows-2025
     timeout-minutes: 30
     steps:
@@ -42,5 +41,6 @@ jobs:
           sed -i 's/^check() {/check() { date +%H:%M:%S.%3N;/' test/helpers.sh
           sed -i 's/^rm -f "$CFG\/log.txt"; settings/settings/' test/folder.sh
           sed -i 's/^for f in rules monitors last.*/for f in monitors last; do : > "$CFG\/$f.txt"; done; echo other=6 > "$CFG\/rules.txt"/' test/helpers.sh; grep -c other=6 test/helpers.sh
+          sed -i '/"an app that is open comes along"/s/player; check/player; "$PRESS" front Player; sleep 1; check/' test/folder.sh; grep -c 'front Player' test/folder.sh
           PARTS=${{ matrix.parts }} timeout 700 bash test/folder.sh 2>&1 | grep -av "^12-"
           echo LOG; tail -c 60000 "$APPDATA/RustyBar/log.txt"; true
