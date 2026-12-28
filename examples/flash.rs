@@ -131,8 +131,9 @@ fn watch(old: Vec<isize>, seen: Arc<Mutex<Vec<Seen>>>, stop: Arc<AtomicBool>) { 
 
 // ---- the folder and what is in it
 fn send(i: &[INPUT]) { unsafe { SendInput(i, size_of::<INPUT>() as i32); } }
-fn press(k: VIRTUAL_KEY) { for f in [KEYBD_EVENT_FLAGS(0), KEYEVENTF_KEYUP] { let mut i = INPUT { r#type: INPUT_KEYBOARD, ..Default::default() }; i.Anonymous.ki.wVk = k; i.Anonymous.ki.dwFlags = f; send(&[i]); unsafe { Sleep(30); } } }
-fn mouse(f: MOUSE_EVENT_FLAGS) { let mut i = INPUT { r#type: INPUT_MOUSE, ..Default::default() }; i.Anonymous.mi.dwFlags = f; send(&[i]); }
+static PRESSED: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0); // when a key or button went down last
+fn press(k: VIRTUAL_KEY) { PRESSED.store(now(), SeqCst); for f in [KEYBD_EVENT_FLAGS(0), KEYEVENTF_KEYUP] { let mut i = INPUT { r#type: INPUT_KEYBOARD, ..Default::default() }; i.Anonymous.ki.wVk = k; i.Anonymous.ki.dwFlags = f; send(&[i]); unsafe { Sleep(30); } } }
+fn mouse(f: MOUSE_EVENT_FLAGS) { if f == MOUSEEVENTF_LEFTDOWN { PRESSED.store(now(), SeqCst); } let mut i = INPUT { r#type: INPUT_MOUSE, ..Default::default() }; i.Anonymous.mi.dwFlags = f; send(&[i]); }
 /// A new Windows wants to be set up first, on all of the screen
 fn uncovered(x: i32, y: i32) { unsafe { for _ in 0..5 {
     let h = GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT);
@@ -246,7 +247,8 @@ fn main() { unsafe {
             stop.store(true, SeqCst); for x in t { x.join(); }
             let ms = |t: i64| format!("{:.1}", (t - from) as f64 / 1000.0);
             let mut wrongs: Vec<(i64, i64, RECT)> = vec![];
-            for w in seen.lock().unwrap().iter().filter(|w| w.counts && w.steps.iter().any(|x| x.1.visible && !x.1.cloaked)) {
+            // What came before the file was opened is late from something else
+            for w in seen.lock().unwrap().iter().filter(|w| w.counts && w.steps[0].0 >= PRESSED.load(SeqCst) && w.steps.iter().any(|x| x.1.visible && !x.1.cloaked)) {
                 let (mut bad, mut good, mut first, mut end) = (0, 0, 0, -1);
                 for i in 0..w.steps.len() {
                     let (t, st) = &w.steps[i];

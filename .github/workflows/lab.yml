@@ -17,20 +17,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/cache@v5
-        with:
-          path: |
-            ~/.cargo/registry
-            target
-          key: lab2-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.sha }}
-          restore-keys: lab2-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
       - run: rustup toolchain install --no-self-update
       - run: cargo build --release --bin RustyBar --example flash --example testapp --example probe
       - shell: bash
         run: |
           cargo test --release --test quick --no-run
           cp "$(find target/release -name 'quick-*.exe' -printf '%T@ %p\n' | sort -rn | head -1 | cut -d' ' -f2-)" target/release/examples/quick.exe
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: lab
           path: |
@@ -61,7 +54,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with: { name: lab, path: lab }
       - name: Two monitors
         shell: powershell
@@ -74,7 +67,7 @@ jobs:
       - name: Flash
         shell: powershell
         run: ./test/windows/flash.ps1 -Set ${{ matrix.set }} -Bar ./lab/RustyBar.exe -Tools ./lab/examples ${{ matrix.rules && format('-Rules {0}', matrix.rules) }}
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: pictures-${{ matrix.os }}-${{ matrix.set }}${{ matrix.screens && '-scaled' }}
