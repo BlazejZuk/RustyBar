@@ -39,6 +39,8 @@ jobs:
           mkdir ..\out\build
           copy target\test\release\RustyBar.exe ..\out\build\RustyBar-test.exe
       - run: |
+          cargo build --release --example press
+          copy target\release\examples\press.exe out\test
           cargo build --release --bin RustyBar
           mkdir out\now
           copy target\release\RustyBar.exe out\now
@@ -49,9 +51,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [run, files, fullback]
-        version: [leaner, now]
-        again: [1, 2, 3]
+        what: [run, states, every, rules, fullback, preview, small, help]
+        version: [leaner]
+        again: [1]
+        include:
+          - { what: folder, parts: folder, version: leaner, again: 1 }
+          - { what: folder, parts: anywhere, version: leaner, again: 2 }
     runs-on: windows-2025
     timeout-minutes: 12
     steps:
@@ -63,6 +68,6 @@ jobs:
         env: { GH_TOKEN: "${{ github.token }}" }
         run: ./test/windows/prepare.ps1
       - shell: bash
-        run: set +e; [ ${{ matrix.version }} = now ] && cp now/RustyBar.exe RustyBar.exe; timeout 400 bash test/${{ matrix.what }}.sh 2>&1 | grep -av "^12-" ; mkdir -p shots; cp /tmp/pfx/*.png shots/ 2>/dev/null; cp "$APPDATA/RustyBar/log.txt" shots/ 2>/dev/null; grep -aE "full screen|back in front|stood still" "$APPDATA/RustyBar/log.txt" | tail -20; true
+        run: set +e; [ ${{ matrix.version }} = now ] && cp now/RustyBar.exe RustyBar.exe; PARTS=${{ matrix.parts }} timeout 500 bash test/${{ matrix.what }}.sh 2>&1 | grep -av "^12-" ; mkdir -p shots; cp /tmp/pfx/*.png shots/ 2>/dev/null; cp "$APPDATA/RustyBar/log.txt" shots/ 2>/dev/null; grep -aE "full screen|back in front|stood still" "$APPDATA/RustyBar/log.txt" | tail -20; true
       - uses: actions/upload-artifact@v7
         with: { name: "shots-${{ matrix.what }}-${{ matrix.version }}${{ matrix.again }}", path: shots, retention-days: 3, if-no-files-found: ignore }

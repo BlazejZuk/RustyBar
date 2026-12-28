@@ -1,8 +1,8 @@
 #!/bin/bash
-# What a folder window opens, or a program started from it, such as the window for extracting a zip, belongs on the monitor of that folder. Stand-ins have the names and classes of Explorer's.
+# PARTS: folder or anywhere, both without it. What a folder window opens, or a program started from it, such as the window for extracting a zip, belongs on the monitor of that folder. Stand-ins have the names and classes of Explorer's.
 cd "$(dirname "$0")/.."; . test/env.sh; . test/helpers.sh
 for e in explorer rundll32 cmd; do cp test/testapp.exe $PFX/drive_c/t/$e.exe; done
-settings() { rm -f "$CFG/design.txt" "$CFG/monitors.txt" "$CFG/rules.txt" "$CFG/last.txt"; { printf '%s\n' "labels=0" "seen=1"; for n in 0 1; do monitor $n; done; } > "$CFG/settings.txt"; }
+settings() { rm -f "$CFG/design.txt" "$CFG/monitors.txt" "$CFG/last.txt"; echo other=${OTHER:-6} > "$CFG/rules.txt"; { printf '%s\n' "labels=0" "seen=1"; for n in 0 1; do monitor $n; done; } > "$CFG/settings.txt"; }
 app() { (w "$@" >/dev/null &); sleep ${S:-1.7}; }
 at() { p list | grep -a "|$1|" | sed 's/.*mon@//' | tr -d '\r'; }
 shut() { for c in Wizard CabinetWClass TestApp; do for i in 1 2 3; do p post $c 16 0 0 | grep -q '^sent' || break; sleep .2; done; done; sleep .5; }
@@ -10,6 +10,7 @@ folder() { app 'C:\t\explorer.exe' "$1" $2 100 cls=CabinetWClass; }
 wizard() { app "C:\\t\\${E:-explorer}.exe" Extract ${X:-200} 200 cls=Wizard dialog "$@"; }
 bar() { w taskkill /f /im RustyBar.exe >/dev/null; app RustyBar.exe --quiet; sleep 1; }
 rm -f "$CFG/log.txt"; settings; bar
+if [ "${PARTS:-folder}" != anywhere ]; then
 folder Folder 1500; check "a folder that nothing opened opens where it likes" "$(at Folder)" 1280; wizard; check "the window for extracting comes to the folder" "$(at Extract)" 1280; shut
 folder Folder 1500; wizard owned; check "also when it belongs to a hidden window" "$(at Extract)" 1280; shut
 folder Folder 1500; E=rundll32 wizard; check "and when a helper of Windows shows it" "$(at Extract)" 1280; shut
@@ -32,7 +33,7 @@ folder Folder 1500; app 'C:\t\solo.exe' Other 100 400; p click 1700 250; p click
 # an app that is there already: one that stayed loaded and shows its window again, one that is open, and one that goes back late
 player() { app 'C:\t\left.exe' Player 100 100 single "$@"; }
 player keeps; p post TestApp 16 0 0 >/dev/null; sleep .5; folder Folder 1500; p click 1700 250; player; check "an app that stayed loaded shows its window here" "$(at Player)" 1280; w taskkill /f /im left.exe >/dev/null; shut
-player; folder Folder 1500; p click 1700 250; player; check "an app that is open comes along" "$(at Player)" 1280
+player; folder Folder 1500; p click 1700 250; player; [ -n "$PRESS" ] && { "$PRESS" front Player; sleep 1; }; check "an app that is open comes along" "$(at Player)" 1280
 app 'C:\t\explorer.exe' Second 100 400 cls=CabinetWClass; p click 300 550; player; check "and to the next folder as well" "$(at Player)" 0; shut; shut
 player; folder Folder 1500; p click 1700 250; p post CabinetWClass 16 0 0 >/dev/null; sleep .5; key search --name '^Player$' windowactivate --sync; check "but not when the folder was closed" "$(at Player)" 0; shut
 folder Folder 1500; p click 1700 250; S=6.5 app 'C:\t\left.exe' Late 100 100 jump=4000; check "one that goes back after four seconds comes here again" "$(at Late)" 1280; shut
@@ -43,5 +44,18 @@ app 'C:\t\left.exe' Mine 100 100 hides=300; check "but one that nobody opened fr
 folder Folder 1500; xdotool mousemove 1700 250 mousedown 1; app 'C:\t\left.exe' Mine 100 100; check "one that comes before the button is up" "$(at Mine)" 1280; xdotool mouseup 1; shut
 player keeps; p post TestApp 16 0 0 >/dev/null; sleep .5; folder Folder 1500; xdotool mousemove 1700 250 mousedown 1; sleep .4; xdotool mousemove 1800 350; player; check "but not when something is dragged" "$(at Player)" 0; xdotool mouseup 1; w taskkill /f /im left.exe >/dev/null; shut
 folder Folder 1500; p click 1700 250; app 'C:\t\left.exe' Mine 100 100 max; check "a maximized one comes here maximized" "$(p list | grep -a '|Mine|' | cut -d'|' -f4 | sed 's/ fg//' | tr -d '\r') $(at Mine)" "max 1280"; shut
-echo "desktop=2" > "$CFG/rules.txt"; bar; folder Folder 1500; p click 1700 250; app 'C:\t\left.exe' Mine 100 100; check "and where the app likes if that is the rule" "$(at Mine)" 0; shut
+fi
+if [ "${PARTS:-anywhere}" != folder ]; then
+# what is opened with a click or a key in any other window, and messages
+OTHER=0 settings; bar; app 'C:\t\solo.exe' Other 1500 400; p click 1700 550; app 'C:\t\left.exe' Mine 100 100; check "what is opened from any window comes to the monitor of that" "$(at Mine)" 1280
+sleep 3; app 'C:\t\jumpy.exe' Own 100 400; check "but not what comes by itself later" "$(at Own)" 0; shut; shut
+app 'C:\t\solo.exe' Other 1500 400; key search --name '^Other$' key ctrl+n; app 'C:\t\left.exe' Mine 100 100; check "and what is opened with a key" "$(at Mine)" 1280; shut
+app 'C:\t\solo.exe' Asks 1500 100 asks; sleep 2; check "a message comes beside its window" "$(at Question)" 1280; key search --name '^Question$' key Escape; shut
+app 'C:\t\solo.exe' Main 1500 100 asks=tools; sleep 2; check "a window with tools stays where its program puts it" "$(at Tools)" 0; shut
+S=.8 app 'C:\t\solo.exe' Main 1500 100 asks=tools; p click 1700 350; sleep 2.2; check "but comes beside its window when a click there opened it" "$(at Tools)" 1280; shut
+folder Folder 1500; xdotool mousemove 1700 250 mousedown 1; sleep .2; xdotool mousemove 1650 260; sleep .1; xdotool mousemove 300 500; sleep .2; xdotool mouseup 1; app 'C:\t\left.exe' Mine 1500 100; check "what is dragged opens where it is let go" "$(at Mine)" 0; shut
+folder Folder 1500; p click 100 600; app 'C:\t\left.exe' Mine 1500 100 front; check "a window that stays in front of all others keeps its place" "$(at Mine)" 1280; shut
+folder Folder 1500; p click 1700 250; S=1.1 app 'C:\t\left.exe' Mine 100 100 splash; check "the picture that a program starts with comes here too" "$(at Splash)" 1280; sleep 1.5; check "and its window" "$(at Mine)" 1280; shut
+fi
+settings; echo "desktop=2" > "$CFG/rules.txt"; bar; folder Folder 1500; p click 1700 250; app 'C:\t\left.exe' Mine 100 100; check "and where the app likes if that is the rule" "$(at Mine)" 0; shut
 settings; finish

@@ -102,3 +102,5 @@ jobs:
       - name: Leaks
         shell: powershell
         run: ./test/windows/leaks.ps1 -Bar bin\${{ matrix.version }}\RustyBar.exe -Name ${{ matrix.version }}
+
+# once more with 0.28, which has the work on the flash as well
