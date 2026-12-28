@@ -51,8 +51,13 @@ half a minute, it ends them, and they start again in the same way.
   go to its app. Removing them, or answering, works in Windows' own; there is a link to it.
 - Apps and files opened from the desktop or from a folder open on the monitor where you clicked. If the app is open already, such as
   a browser that shows a PDF, its window comes along (RustyBar settings > Behaviour can switch that off).
-- What a folder window opens, such as the window for extracting a zip, the properties of a file or a copy in progress, opens on
-  the monitor of that folder. A rule for windows that come by themselves (RustyBar settings > Apps) goes first.
+- The same goes for whatever else you open: a link in a mail, a file from a program, a shortcut with a key, the properties of a
+  file, a question that a program asks. It opens on the monitor where you clicked, or of the window in which you pressed the key.
+  What comes by itself, such as an app that starts with Windows, stays where it likes. RustyBar settings > Apps > Everything else
+  has other choices.
+- A window is put on its monitor before it can be seen, so it does not show on another one first. Two things are beyond that:
+  programs with administrator rights, whose windows no other program may move, and Windows' own question whether a program may
+  change your device.
 - Right-click a button > Always open on this monitor: new windows of that app go there however you start it. Only a
   click on the other bar still opens it on that bar's monitor.
 - Right-click a button > How it opens: on one monitor, on the one with the mouse or where it was last; in the middle,

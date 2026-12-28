@@ -281,7 +281,7 @@ static kAll: &[Explained] = &[
         "Usually an app opens where it was the last time, even if you started it on another monitor. RustyBar brings it to the monitor where you opened Start. \u{201C}Where the app likes\u{201D} leaves that to the app.", Demo::None),
     e("rule:desktop", "Where an app opens when you double-click an icon on the desktop or in a folder. Usually on the monitor of that icon."),
     more("rule:other", "Where windows open that you did not start yourself from a bar, from Start, from the desktop or from a folder.",
-        "These are for example web pages that open from a mail, windows that a program opens, and apps that start together with Windows. \u{201C}With the other windows of that app\u{201D} keeps the windows of one app on the same monitor.", Demo::None),
+        "These are for example web pages that open from a mail, windows that a program opens, and questions that it asks. \u{201C}On the monitor where you opened it\u{201D} is the one where you clicked or pressed a key just before. What comes by itself, such as an app that starts together with Windows, stays where it likes.", Demo::None),
     more("rule:size", "What happens to the size of a window when RustyBar moves it to another monitor.",
         "This counts for windows that one of the rules above brings to its monitor. A window that you drag there yourself is left alone.", Play(Story::RuleSize)),
     more("rule:insist", "How long RustyBar holds an app on the right monitor while it starts.",

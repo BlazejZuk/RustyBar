@@ -36,6 +36,9 @@ pub struct Moment {
     rules: Rules, homes: Vec<ChoiceRow>, last: Vec<ChoiceRow>,
     windows: Vec<(HWND, App, u64)>, // with when it was used
 }
+// All of it is copies; the handles in it are numbers to Windows, good in any thread
+unsafe impl Send for Moment {}
+unsafe impl Sync for Moment {}
 /// A started app whose window is still to come
 #[derive(Clone)]
 struct Waiting { id: u32, owner: u32, pid: u32, app: App, mon: HMONITOR, size: i32, deadline: u64, before: BTreeSet<usize> }
@@ -46,9 +49,9 @@ pub struct Home { pub mon: HMONITOR, pub why: &'static str, pub size: i32, pub l
 #[derive(Clone, Copy)]
 struct Act { at: u64, mon: HMONITOR }
 static g_acts: G<Vec<Act>> = G::new(Vec::new()); // the last ones: a program that needs long for its window was asked for by one of those before it started
-static g_moment: std::sync::Mutex<Option<Sent<std::sync::Arc<Moment>>>> = std::sync::Mutex::new(None);
+static g_moment: std::sync::Mutex<Option<std::sync::Arc<Moment>>> = std::sync::Mutex::new(None);
 /// The newest one that the bars made, for the thread at the door
-pub fn momentLast() -> Option<std::sync::Arc<Moment>> { g_moment.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|p| p.0.clone()) }
+pub fn momentLast() -> Option<std::sync::Arc<Moment>> { g_moment.lock().unwrap_or_else(|e| e.into_inner()).clone() }
 /// Something of that has changed
 pub fn momentTell() { moment(); }
 /// As it is now; only for the thread of the bars
@@ -62,7 +65,7 @@ pub fn moment() -> std::sync::Arc<Moment> {
         fronts: g_fronts.v(), folderAt: g_folderAt.v(), acts: g_acts.copy(), rules: g_rules.v(), homes, last,
         windows: g_windows.all().iter().map(|w| (w.hwnd, w.app.clone(), w.used)).collect(),
     });
-    *g_moment.lock().unwrap_or_else(|e| e.into_inner()) = Some(Sent(p.clone()));
+    *g_moment.lock().unwrap_or_else(|e| e.into_inner()) = Some(p.clone());
     p
 }
 // GetAsyncKeyState(k) & 0x8000
