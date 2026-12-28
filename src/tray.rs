@@ -3,24 +3,30 @@
 //! they find first. RustyBar keeps a hidden one in front of Explorer's, notes each icon
 //! and passes every message on, so Explorer stays up to date and takes over again the
 //! moment RustyBar ends. The technique and message layout follow ManagedShell (Apache 2.0).
+//! That hidden window has a thread of its own, because it waits for Explorer in the middle of every message, and the
+//! programs wait for it: `Known` is all it needs to answer them. The bars hear what is new by a posted message (`News`).
 use crate::common::*;
 use std::ffi::c_void;
 use std::mem::{offset_of, size_of};
 use std::ptr::null_mut;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
+use std::sync::mpsc::sync_channel;
+use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
 use windows::core::{s as lit8, w as lit};
 use windows::Win32::System::Com::StringFromGUID2;
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::SystemInformation::GetTickCount;
-use windows::Win32::System::Threading::{CreateEventW, GetCurrentProcessId, WaitForSingleObject};
+use windows::Win32::System::Threading::{CreateEventW, GetCurrentProcessId, GetCurrentThreadId, WaitForSingleObject};
 use windows::Win32::UI::Accessibility::ROLE_SYSTEM_PUSHBUTTON;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetDoubleClickTime, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
-use windows::Win32::UI::Shell::{NIF_GUID, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_STATE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_POPUPCLOSE, NIN_POPUPOPEN, NIN_SELECT, NIS_HIDDEN};
+use windows::Win32::UI::Shell::{NIF_GUID, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_STATE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NOTIFY_ICON_MESSAGE, NIN_POPUPCLOSE, NIN_POPUPOPEN, NIN_SELECT, NIS_HIDDEN};
 
 pub static g_trayIcons: List<TrayIcon> = List::new();
-static g_host: G<HWND> = G::new(HWND(null_mut()));
+static g_host: AllThreads<HWND> = AllThreads::none();
 static g_pop: G<HWND> = G::new(HWND(null_mut()));
 static g_popDpi: G<u32> = G::new(96);
 static g_popMon: G<HMONITOR> = G::new(HMONITOR(null_mut()));
@@ -59,9 +65,45 @@ fn explorerTray() -> HWND {
     HWND::default()
 }
 
-fn isIt(t: &TrayIcon, h: HWND, id: u32, g: &GUID) -> bool { (!h.0.is_null() && t.hwnd == h && t.id == id) || (*g != GUID_NULL && t.guid == *g) }
+fn sameIcon(t: (HWND, u32, &GUID), h: HWND, id: u32, g: &GUID) -> bool { (!h.0.is_null() && t.0 == h && t.1 == id) || (*g != GUID_NULL && *t.2 == *g) }
+fn isIt(t: &TrayIcon, h: HWND, id: u32, g: &GUID) -> bool { sameIcon((t.hwnd, t.id, &t.guid), h, id, g) }
 pub fn findTray(h: HWND, id: u32) -> Option<Rc<TrayIcon>> { g_trayIcons.find(|t| isIt(t, h, id, &GUID_NULL)) }
-pub fn trayPlaced(h: HWND, id: u32, screen: RECT) { g_trayIcons.change(|t| isIt(t, h, id, &GUID_NULL), |t| t.screen = screen); }
+pub fn trayPlaced(h: HWND, id: u32, screen: RECT) { if let Some(k) = known().iter_mut().find(|k| k.0.is(h, id, &GUID_NULL)) { k.0.screen = screen; } }
+
+// ---- what the thread of the host knows, and what it tells the bars ---------
+/// An icon as the host needs it to answer its program at once. The bars have the rest, in g_trayIcons.
+struct Known { hwnd: HWND, id: u32, guid: GUID, screen: RECT }
+impl Known { fn is(&self, h: HWND, id: u32, g: &GUID) -> bool { sameIcon((self.hwnd, self.id, &self.guid), h, id, g) } }
+static s_known: Mutex<Vec<Sent<Known>>> = Mutex::new(Vec::new());
+fn known() -> MutexGuard<'static, Vec<Sent<Known>>> { s_known.lock().unwrap_or_else(|e| e.into_inner()) } // for a moment only: nothing that waits is called with it
+enum News {
+    Icon { m: IconMsg, picture: BitmapPtr }, // picture: made while the program waits, since the icon is only sure to be there that long
+    Button { window: HWND, what: u32, value: i32, picture: BitmapPtr }, // badge and progress of a window
+}
+static s_news: Mutex<Vec<Sent<News>>> = Mutex::new(Vec::new());
+fn tellBars(n: News) {
+    let first = {
+        let mut l = s_news.lock().unwrap_or_else(|e| e.into_inner());
+        // Some programs tell their progress hundreds of times a second. Only the last counts.
+        if let News::Button { window, what, .. } = &n { l.retain(|o| !matches!(&o.0, News::Button { window: w, what: k, .. } if w == window && k == what)); }
+        l.push(Sent(n));
+        l.len() == 1
+    };
+    if first { unsafe { let _ = PostMessageW(Some(g_mainWnd.v()), WM_TRAY, WPARAM(0), LPARAM(0)); } }
+}
+/// WM_TRAY: what the host has heard since the last one
+pub fn trayNews() {
+    let news = std::mem::take(&mut *s_news.lock().unwrap_or_else(|e| e.into_inner()));
+    let (mut bar, mut pop) = (false, false);
+    for n in news {
+        match n.take() {
+            News::Icon { m, picture } => { let (b, p) = iconNews(&m, picture); bar |= b; pop |= p; }
+            News::Button { window, what, value, picture } => bar |= buttonNews(window, what, value, picture),
+        }
+    }
+    if bar { barsRepaint(); }
+    if pop { trayPopupUpdate(); }
+}
 
 // Icons the user keeps visible in Settings > Personalization > Taskbar stay on the bar;
 // the rest go in the pop-up, just like on the Windows taskbar.
@@ -121,7 +163,25 @@ fn loadPromoted() {
 // Sound, network and battery have their own button on the bar already.
 fn isSystemIcon(g: &GUID) -> bool { g.data1 >= 0x7820ae73 && g.data1 <= 0x7820ae78 && g.data2 == 0x23e3 }
 
-fn onIcon(m: &IconMsg) -> bool {
+/// Whether it is one of ours now, or was until this message. had: we knew it before; took: Explorer has taken the message
+fn knownChange(m: &IconMsg, took: bool) -> bool {
+    let owner = handle32(m.hWnd);
+    let guid = if m.uFlags & NIF_GUID.0 != 0 { m.guidItem } else { GUID_NULL };
+    if isSystemIcon(&guid) { return false; }
+    let there = unsafe { IsWindow(Some(owner)).as_bool() };
+    let mut all = known();
+    let at = all.iter().position(|k| k.0.is(owner, m.uID, &guid));
+    match (NOTIFY_ICON_MESSAGE(m.message), at) {
+        (NIM_ADD | NIM_MODIFY, Some(i)) => { if there { all[i].0.hwnd = owner; all[i].0.id = m.uID; } true }
+        (NIM_ADD, None) if there => { all.push(Sent(Known { hwnd: owner, id: m.uID, guid, screen: RECT::default() })); true }
+        (NIM_MODIFY, None) if there && took => { all.push(Sent(Known { hwnd: owner, id: m.uID, guid, screen: RECT::default() })); true }
+        (NIM_DELETE, Some(i)) => { all.remove(i); true }
+        (NIM_SETVERSION, Some(_)) => m.uVersion <= 4,
+        _ => false,
+    }
+}
+
+fn onIcon(m: &IconMsg, picture: BitmapPtr) -> bool {
     let owner = handle32(m.hWnd);
     let has = |f: u32| m.uFlags & f != 0;
     let guid = if has(NIF_GUID.0) { m.guidItem } else { GUID_NULL };
@@ -136,14 +196,13 @@ fn onIcon(m: &IconMsg) -> bool {
                 if has(NIF_STATE.0) && m.dwState & m.dwStateMask & NIS_HIDDEN.0 != 0 { " hidden" } else { "" });
             g_trayIcons.push(n);
         }
-        let icon = if has(NIF_ICON.0) && m.hIcon != 0 { iconToBitmap(HICON(handle32(m.hIcon).0)) } else { None };
         // It is the one that was found, or the one that was just added: the first that fits, either way.
         return g_trayIcons.change(it, |t| {
             if there { t.hwnd = owner; t.id = m.uID; }
             if has(NIF_MESSAGE.0) { t.callback = m.uCallbackMessage; }
             if has(NIF_STATE.0) && m.dwStateMask & NIS_HIDDEN.0 != 0 { t.hidden = m.dwState & NIS_HIDDEN.0 != 0; }
             if has(NIF_TIP.0) { t.tip = WString::upTo0(&m.szTip); }
-            if has(NIF_ICON.0) { t.icon = icon; }
+            if has(NIF_ICON.0) { t.icon = picture; }
             t.promoted = isPromoted(t);
         }).is_some();
     }
@@ -156,6 +215,18 @@ fn onIcon(m: &IconMsg) -> bool {
         return m.uVersion <= 4 && g_trayIcons.change(it, |t| t.version = m.uVersion).is_some();
     }
     false
+}
+
+/// Takes it into the list of the bars. What has changed by that: something on a bar, something in the pop-up
+fn iconNews(m: &IconMsg, picture: BitmapPtr) -> (bool, bool) {
+    let find = || g_trayIcons.find(|t| isIt(t, handle32(m.hWnd), m.uID, &m.guidItem)); // as it is now, also after the change
+    let was = find().unwrap_or_default();
+    if !onIcon(m, picture) { return (false, false); }
+    // Some programs hand in the same icon every second.
+    let Some(t) = find() else { return (true, true) };
+    let moved = m.message != NIM_MODIFY.0 || t.hidden != was.hidden || t.promoted != was.promoted;
+    let other = moved || t.tip != was.tip || !samePicture(&t.icon, &was.icon);
+    (moved || (other && t.promoted), other)
 }
 
 fn forward(msg: u32, wp: WPARAM, lp: LPARAM, self_: HWND) -> LRESULT {
@@ -215,7 +286,7 @@ fn samePicture(a: &BitmapPtr, b: &BitmapPtr) -> bool {
     same
 }
 
-unsafe extern "system" fn hostProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+unsafe extern "system" fn hostProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT { // on the thread of the host
     if msg == WM_COPYDATA && lp.0 != 0 {
         let c = &*(lp.0 as *const COPYDATASTRUCT);
         let (kind, data, size) = (c.dwData, c.lpData as *const u8, c.cbData as usize);
@@ -229,25 +300,17 @@ unsafe extern "system" fn hostProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 return LRESULT(0);
             }
             // Explorer refuses icons it already has. The program should still hear that it worked.
-            let known = g_trayIcons.find(|t| isIt(t, handle32(m.hWnd), m.uID, &m.guidItem)); // as it is now, also after the change
-            let had = known.is_some();
-            let was = known.unwrap_or_default();
-            let ours = (m.message != NIM_MODIFY.0 || r || had) && onIcon(&m);
-            // Some programs hand in the same icon every second.
-            let (mut moved, mut other, mut promoted) = (true, true, false);
-            if let Some(t) = g_trayIcons.find(|t| isIt(t, handle32(m.hWnd), m.uID, &m.guidItem)) {
-                moved = m.message != NIM_MODIFY.0 || t.hidden != was.hidden || t.promoted != was.promoted;
-                other = moved || t.tip != was.tip || !samePicture(&t.icon, &was.icon);
-                promoted = t.promoted;
+            let ours = knownChange(&m, r);
+            if ours {
+                let picture = if m.message != NIM_DELETE.0 && m.uFlags & NIF_ICON.0 != 0 && m.hIcon != 0 { iconToBitmap(HICON(handle32(m.hIcon).0)) } else { None };
+                tellBars(News::Icon { m, picture });
             }
-            if ours && (moved || (other && promoted)) { barsRepaint(); }
-            if ours && other { trayPopupUpdate(); }
             return LRESULT((ours || r) as isize);
         }
         if kind == 3 && !data.is_null() && size >= size_of::<IconRectMsg>() && (data as *const u32).read_unaligned() == kMagic {
             let q = (data as *const IconRectMsg).read_unaligned(); // "where is my icon?"
-            if let Some(t) = g_trayIcons.find(|t| isIt(t, handle32(q.hWnd), q.uID, &q.guidItem)) {
-                let s = t.screen;
+            let at = known().iter().find(|k| k.0.is(handle32(q.hWnd), q.uID, &q.guidItem)).map(|k| k.0.screen);
+            if let Some(s) = at {
                 if !isEmpty(&s) {
                     return LRESULT(if q.message == 1 { MAKELONG(s.left as u32, s.top as u32) } else { MAKELONG(s.right as u32, s.bottom as u32) } as isize);
                 }
@@ -263,17 +326,20 @@ unsafe extern "system" fn plainProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
 // ---- badges and progress ---------------------------------------------------
 // Programs set these through ITaskbarList3, which sends a message to the window named in
 // the tray's TaskbandHWND property. Ours notes what it needs and passes everything on.
-static g_band: G<HWND> = G::new(HWND(null_mut()));
-unsafe extern "system" fn bandProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+fn buttonNews(window: HWND, what: u32, value: i32, picture: BitmapPtr) -> bool {
+    let Some(w) = findWin(window) else { return false };
+    let (mut progress, mut state) = (w.progress, w.progressState);
+    if what == WM_USER + 64 { progress = value; if state == 0 { state = 2; } }
+    if what == WM_USER + 65 { state = value; if value == 0 { progress = 0; } }
+    let badge = what == WM_USER + 79;
+    changeWin(window, |w| { w.progress = progress; w.progressState = state; if badge { w.badge = picture; } });
+    badge || w.progress / 256 != progress / 256 || w.progressState != state
+}
+unsafe extern "system" fn bandProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT { // on the thread of the host
     if msg < WM_USER || msg >= WM_APP { return DefWindowProcW(h, msg, wp, lp); }
-    let window = HWND(wp.0 as *mut c_void);
-    if let Some(w) = findWin(window) {
-        let (mut progress, mut state) = (w.progress, w.progressState);
-        if msg == WM_USER + 64 { progress = lp.0 as i32; if state == 0 { state = 2; } }
-        if msg == WM_USER + 65 { state = lp.0 as i32; if lp.0 == 0 { progress = 0; } }
-        changeWin(window, |w| { w.progress = progress; w.progressState = state; });
-        if msg == WM_USER + 79 { let badge = if lp.0 != 0 { iconToBitmap(HICON(lp.0 as *mut c_void)) } else { None }; changeWin(window, |w| w.badge = badge); }
-        if w.progress / 256 != progress / 256 || w.progressState != state || msg == WM_USER + 79 { barsRepaint(); } // some programs tell it hundreds of times a second
+    if msg == WM_USER + 64 || msg == WM_USER + 65 || msg == WM_USER + 79 {
+        let picture = if msg == WM_USER + 79 && lp.0 != 0 { iconToBitmap(HICON(lp.0 as *mut c_void)) } else { None };
+        tellBars(News::Button { window: HWND(wp.0 as *mut c_void), what: msg, value: lp.0 as i32, picture });
     }
     let mut real = explorerTray();
     if !real.0.is_null() { real = HWND(GetPropW(real, lit!("TaskbandHWND")).0); }
@@ -293,52 +359,79 @@ pub fn trayAskForBadges() {
 
 pub fn trayAnnouncing() -> bool { g_announcing.v() }
 
+/// The windows of the host, made on its thread. The error of the first if Windows does not make it
+unsafe fn hostWindows(inst: HINSTANCE) -> windows::core::Result<(HWND, HWND)> {
+    let mut wc = WNDCLASSW { lpfnWndProc: Some(hostProc), hInstance: inst, lpszClassName: lit!("Shell_TrayWnd"), ..Default::default() };
+    RegisterClassW(&wc);
+    let host = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, wc.lpszClassName, lit!(""), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst), None)?;
+    wc.lpfnWndProc = Some(plainProc);
+    wc.lpszClassName = lit!("TrayNotifyWnd"); // some programs look for this child
+    RegisterClassW(&wc);
+    let _ = CreateWindowExW(WINDOW_EX_STYLE(0), wc.lpszClassName, PCWSTR::null(), WS_CHILD, 0, 0, 0, 0, Some(host), None, Some(inst), None);
+    wc.lpfnWndProc = Some(bandProc);
+    wc.lpszClassName = lit!("RustyBar.Band");
+    RegisterClassW(&wc);
+    let band = CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, PCWSTR::null(), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst), None).unwrap_or_default();
+    let _ = SetPropW(host, lit!("TaskbandHWND"), Some(HANDLE(band.0)));
+    Ok((host, band))
+}
+static s_ending: AtomicBool = AtomicBool::new(false);
+static s_thread: AtomicU32 = AtomicU32::new(0); // of the host, 0 once its windows are gone
 pub fn trayInit(inst: HINSTANCE) {
     loadPromoted();
-    unsafe {
-        let mut wc = WNDCLASSW { lpfnWndProc: Some(hostProc), hInstance: inst, lpszClassName: lit!("Shell_TrayWnd"), ..Default::default() };
-        RegisterClassW(&wc);
-        match CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, wc.lpszClassName, lit!(""), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst), None) {
-            Ok(h) => g_host.set(h),
-            Err(e) => { g_host.set(HWND::default()); logf!("tray host failed: {}", WIN32_ERROR::from_error(&e).map_or(0, |e| e.0)); return; }
+    let (made, isMade) = sync_channel(1);
+    let inst = Sent(inst);
+    std::thread::spawn(move || unsafe {
+        let (host, band) = match hostWindows(inst.take()) {
+            Ok(both) => both,
+            Err(e) => { logf!("tray host failed: {}", WIN32_ERROR::from_error(&e).map_or(0, |e| e.0)); return; }
+        };
+        s_thread.store(GetCurrentThreadId(), SeqCst);
+        g_host.set(host);
+        let _ = made.try_send(());
+        let mut m = MSG::default();
+        loop {
+            let r = GetMessageW(&mut m, None, 0, 0).0;
+            if s_ending.load(SeqCst) || r < 0 { break; }
+            if r == 0 { continue; } // an old way to end Explorer is to send this to the window we stand in for
+            let _ = TranslateMessage(&m);
+            DispatchMessageW(&m);
         }
-        wc.lpfnWndProc = Some(plainProc);
-        wc.lpszClassName = lit!("TrayNotifyWnd"); // some programs look for this child
-        RegisterClassW(&wc);
-        let _ = CreateWindowExW(WINDOW_EX_STYLE(0), wc.lpszClassName, PCWSTR::null(), WS_CHILD, 0, 0, 0, 0, Some(g_host.v()), None, Some(inst), None);
-        wc.lpfnWndProc = Some(bandProc);
-        wc.lpszClassName = lit!("RustyBar.Band");
-        RegisterClassW(&wc);
-        g_band.set(CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, PCWSTR::null(), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst), None).unwrap_or_default());
-        let _ = SetPropW(g_host.v(), lit!("TaskbandHWND"), Some(HANDLE(g_band.v().0)));
-        trayKeepFront();
-        // Ask running programs to hand in their icons again, as after an Explorer restart.
-        g_announcing.set(true);
-        let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(lit!("TaskbarCreated")), WPARAM(0), LPARAM(0));
-        g_announcing.set(false);
-    }
+        let _ = RemovePropW(host, lit!("TaskbandHWND"));
+        let _ = DestroyWindow(host);
+        let _ = DestroyWindow(band);
+        s_thread.store(0, SeqCst);
+    });
+    if isMade.recv_timeout(Duration::from_secs(5)).is_err() { return; } // it is in the log, or comes later without the old icons
+    trayKeepFront();
+    // Ask running programs to hand in their icons again, as after an Explorer restart.
+    g_announcing.set(true);
+    unsafe { let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(lit!("TaskbarCreated")), WPARAM(0), LPARAM(0)); }
+    g_announcing.set(false);
 }
 pub fn trayDestroy() {
     trayPopupClose();
-    unsafe {
-        if !g_host.v().0.is_null() { let _ = RemovePropW(g_host.v(), lit!("TaskbandHWND")); let _ = DestroyWindow(g_host.v()); }
-        if !g_band.v().0.is_null() { let _ = DestroyWindow(g_band.v()); }
-    }
-    g_band.set(HWND::default());
+    s_ending.store(true, SeqCst);
     g_host.set(HWND::default());
+    let thread = s_thread.load(SeqCst);
+    if thread == 0 { return; }
+    unsafe { let _ = PostThreadMessageW(thread, WM_NULL, WPARAM(0), LPARAM(0)); }
+    for _ in 0..50 { if s_thread.load(SeqCst) == 0 { return; } std::thread::sleep(Duration::from_millis(10)); } // Explorer can hold it up; then the end of the program takes the windows
 }
 
 pub fn trayKeepFront() {
     unsafe {
         if !g_host.v().0.is_null() && FindWindowW(lit!("Shell_TrayWnd"), PCWSTR::null()).unwrap_or_default() != g_host.v() {
-            let _ = SetWindowPos(g_host.v(), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            let _ = SetWindowPos(g_host.v(), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
         }
     }
 }
 
 pub fn trayTick() -> bool {
     static n: G<i32> = G::new(0);
-    let mut changed = g_trayIcons.keep(|t| unsafe { IsWindow(Some(t.hwnd)).as_bool() });
+    let there = |h: HWND| unsafe { IsWindow(Some(h)).as_bool() };
+    let mut changed = g_trayIcons.keep(|t| there(t.hwnd));
+    known().retain(|k| there(k.0.hwnd));
     n.set(n.v().wrapping_add(1));
     if n.v() % 6 == 0 && promotedChanged() {
         loadPromoted();

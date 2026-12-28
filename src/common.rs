@@ -96,11 +96,12 @@ pub const HOTKEY_WIN_SHIFT: i32 = 3;
 pub const HOTKEY_OWN: i32 = 10; // own: and the next ones, for Ctrl + Alt + Shift + 1, 2, 3
 
 // ---- tray.cpp
+pub const WM_TRAY: u32 = WM_APP + 9;
 #[derive(Clone, Default)]
 pub struct TrayIcon {
     pub hwnd: HWND, pub id: u32, pub callback: u32, pub version: u32, pub guid: GUID,
     pub tip: WString, pub exe: WString, pub icon: BitmapPtr,
-    pub hidden: bool, pub promoted: bool, pub screen: RECT,
+    pub hidden: bool, pub promoted: bool,
 }
 
 // ---- status.cpp
