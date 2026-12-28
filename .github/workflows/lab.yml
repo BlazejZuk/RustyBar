@@ -8,8 +8,32 @@ permissions:
 concurrency:
   group: lab-${{ github.ref }}
   cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: never
 jobs:
-  look:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: lab-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.sha }}
+          restore-keys: lab-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
+      - run: rustup toolchain install --no-self-update
+      - run: cargo build --example lab
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lab
+          path: target/debug/examples/lab.exe
+          retention-days: 1
+  try:
+    needs: build
     strategy:
       fail-fast: false
       matrix:
@@ -20,18 +44,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: What is here
-        shell: powershell
-        run: |
-          [Environment]::OSVersion.Version; (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').DisplayVersion
-          "session $((Get-Process -Id $PID).SessionId) interactive $([Environment]::UserInteractive) user $env:USERNAME cores $env:NUMBER_OF_PROCESSORS"
-          Get-Process explorer,dwm,StartMenuExperienceHost,SearchHost -ErrorAction SilentlyContinue | Format-Table Name,Id,SessionId
-          Get-CimInstance Win32_VideoController | Format-List Name,DriverVersion,CurrentHorizontalResolution,CurrentVerticalResolution,CurrentRefreshRate
-          Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Screen]::AllScreens | Format-List
-          Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\Tools' -Recurse -Filter devcon.exe -ErrorAction SilentlyContinue | % FullName
-          Get-Command devcon,nefconc,code,choco,winget -ErrorAction SilentlyContinue | Format-Table Name,Source
-          Get-AppxPackage | Sort-Object Name | % Name
-      - name: Second monitor
+      - uses: actions/download-artifact@v8
+        with: { name: lab, path: lab }
+      - name: Two monitors
         shell: powershell
         env: { GH_TOKEN: "${{ github.token }}" }
         run: ./test/windows/second.ps1
+      - name: Lab
+        run: ./lab/lab.exe
