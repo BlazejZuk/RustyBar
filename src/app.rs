@@ -139,7 +139,7 @@ unsafe extern "system" fn mainProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
     match msg {
         WM_TIMER => {
             let wp = wp.0;
-            if wp == T_REFRESH { let _ = KillTimer(Some(h), wp); g_refreshAsked.set(false); g_refreshed.set(GetTickCount64()); refreshWindows(); barsWindows(); barsRepaint(); }
+            if wp == T_REFRESH { let _ = KillTimer(Some(h), wp); g_refreshAsked.set(false); g_refreshed.set(GetTickCount64()); if refreshWindows() { barsFullscreen(); } barsWindows(); barsRepaint(); }
             else if wp == T_TICK { tick(); }
             else if wp == T_FAST {
                 stoodStill();

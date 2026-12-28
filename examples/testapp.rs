@@ -15,7 +15,7 @@ use windows::core::{BOOL, GUID, HRESULT, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Globalization::lstrcpynW;
 use windows::Win32::Graphics::Gdi::CreateSolidBrush;
-use windows::Win32::System::{Com::*, DataExchange::COPYDATASTRUCT, LibraryLoader::GetModuleHandleW, Ole::*, SystemInformation::GetTickCount64, SystemServices::*, Threading::Sleep};
+use windows::Win32::System::{Com::*, DataExchange::COPYDATASTRUCT, LibraryLoader::{GetModuleHandleW, GetProcAddress}, Ole::*, SystemInformation::GetTickCount64, SystemServices::*, Threading::Sleep};
 use windows::Win32::UI::{HiDpi::*, Input::KeyboardAndMouse::VK_LWIN, Shell::*, WindowsAndMessaging::*};
 static X: G<i32> = G::new(0);
 static Y: G<i32> = G::new(0);
@@ -25,9 +25,16 @@ static late: G<i32> = G::new(0);
 struct IconMsg { magic: u32, message: u32, cbSize: u32, hWnd: u32, uID: u32, uFlags: u32, cb: u32, hIcon: u32, tip: [u16; 128], st: u32, stm: u32, info: [u16; 256], ver: u32, title: [u16; 64], inf: u32, g: GUID, bal: u32 }
 fn icon(n: PCWSTR) -> HICON { unsafe { LoadIconW(None, n).unwrap_or_default() } }
 fn trayWnd() -> HWND { unsafe { FindWindowW(&w("Shell_TrayWnd").h(), None).unwrap_or_default() } }
+fn underWine() -> bool { unsafe { GetModuleHandleW(&w("ntdll.dll").h()).ok().and_then(|m| GetProcAddress(m, windows::core::s!("wine_get_version"))).is_some() } }
 // Wine's own Shell_NotifyIcon uses another layout, so send what real Windows sends.
 fn trayMsg(h: HWND, what: NOTIFY_ICON_MESSAGE, tip: &str, ver: u32) -> LRESULT {
     unsafe {
+        if !underWine() { // Explorer refuses this older and shorter layout
+            let mut n = NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: h, uID: 7, uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP, uCallbackMessage: WM_APP + 9, hIcon: icon(IDI_WARNING), ..Default::default() };
+            let _ = lstrcpynW(&mut n.szTip, &w(tip).h());
+            n.Anonymous.uVersion = ver;
+            return LRESULT(Shell_NotifyIconW(what, &n).as_bool() as isize);
+        }
         let mut m: IconMsg = std::mem::zeroed();
         m.magic = 0x34753423; m.message = what.0; m.cbSize = 952; m.hWnd = h.0 as usize as u32; m.uID = 7; m.uFlags = (NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP).0; m.cb = WM_APP + 9; m.hIcon = icon(IDI_WARNING).0 as usize as u32;
         let mut t = [0u16; 128]; lstrcpynW(&mut t, &w(tip).h()); m.tip = t; m.ver = ver;

@@ -66,6 +66,8 @@ closeall
 (w 'C:\t\left.exe' Full 1280 0 w=1280 h=800 &); sleep 2.5
 check "fullscreen covers only its own bar" "$(p list | grep -a RustyBar.Bar | grep -a ' top' | cut -d'|' -f3)" "0,752,1280,800"
 closeall; sleep 1; check "bar returns after fullscreen" "$(p list | grep -a RustyBar.Bar | grep -ac ' top')" 2
+(w 'C:\t\solo.exe' Mine 100 100 &); sleep 1.5; (w 'C:\t\left.exe' Full 1280 0 w=1280 h=800 cls=Filler &); sleep 2; p click 300 300; sleep 6.5 # nobody touches the PC for a while, and then it closes by itself
+p post Filler 16 0 0 >/dev/null; sleep .5; check "also when another window was in use" "$(p list | grep -a RustyBar.Bar | grep -ac ' top')" 2; closeall
 # tray icons: start two programs, one before and one after the bar knew about it
 icon() { p list | grep -a "TestApp|Heard" | cut -d'|' -f2; }
 (w 'C:\t\left.exe' Trayed 100 100 tray &); sleep 2
