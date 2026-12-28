@@ -149,7 +149,6 @@ unsafe extern "system" fn mainProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_STATUS_CHANGED => { barsRepaint(); return LRESULT(0); }
         WM_FRAME => { framesStart(); barsFrame(); softFrame(); return LRESULT(0); }
         WM_STARTED => { launchStarted(wp); return LRESULT(0); }
-        WM_LOOK => { launchDesktopTick(); return LRESULT(0); }
         WM_POWERBROADCAST => {
             if wp.0 == PBT_POWERSETTINGCHANGE as usize {
                 #[repr(C)] #[derive(Clone, Copy)] struct Setting { which: GUID, size: u32, state: u32 } // POWERBROADCAST_SETTING with what it says about the screen

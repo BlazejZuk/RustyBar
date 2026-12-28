@@ -261,6 +261,17 @@ unsafe impl<T> Send for Sent<T> {}
 unsafe impl<T> Sync for Sent<T> {}
 impl<T> Sent<T> { pub fn take(self) -> T { self.0 } }
 
+/// A small value for several threads. It is never lent: v and copy tell what it is now, and change has it alone for that moment, in which nothing of
+/// Windows may be called.
+pub struct Shared<T>(std::sync::Mutex<Sent<T>>);
+impl<T> Shared<T> {
+    pub const fn new(v: T) -> Self { Shared(std::sync::Mutex::new(Sent(v))) }
+    pub fn change<R>(&self, how: impl FnOnce(&mut T) -> R) -> R { how(&mut self.0.lock().unwrap_or_else(|e| e.into_inner()).0) }
+    pub fn set(&self, v: T) { self.change(|x| *x = v); }
+}
+impl<T: Clone> Shared<T> { pub fn copy(&self) -> T { self.change(|x| x.clone()) } }
+impl<T: Copy> Shared<T> { pub fn v(&self) -> T { self.change(|x| *x) } }
+
 /// What a posted message brings along. Any program can post a message to our windows, so it holds only a number, never an address: a number that is
 /// not in the list brings nothing.
 pub struct Parcels<T>(std::sync::Mutex<(usize, Vec<(usize, Sent<T>)>)>);

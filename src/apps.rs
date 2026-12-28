@@ -2,7 +2,6 @@
 //! Which windows exist, which program each belongs to, its icon, and moving it.
 use crate::common::*;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicI32, Ordering::SeqCst};
 use windows::core::BOOL;
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_AppUserModel_RelaunchCommand};
@@ -11,7 +10,7 @@ use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, IPersistFile,
 use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::{GetTickCount, GetTickCount64};
-use windows::Win32::System::Threading::{GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION};
+use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThread, OpenProcess, QueryFullProcessImageNameW, SetThreadPriority, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION, THREAD_PRIORITY_TIME_CRITICAL};
 use windows::Win32::System::Variant::VT_LPWSTR;
 use windows::Win32::UI::HiDpi::{GetAwarenessFromDpiAwarenessContext, GetDpiForMonitor, GetWindowDpiAwarenessContext, DPI_AWARENESS_PER_MONITOR_AWARE, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetLastInputInfo, LASTINPUTINFO, VK_LBUTTON};
@@ -71,6 +70,18 @@ unsafe fn packagedId(p: HANDLE, len: &mut u32, buf: *mut u16) -> bool {
         windows::Win32::System::LibraryLoader::GetProcAddress(k, windows::core::s!("GetApplicationUserModelId")).map(|f| std::mem::transmute::<_, Call>(f))
     });
     found.is_some_and(|f| f(p, len, buf) == 0)
+}
+/// The program of a window, with its folder. Much quicker than all about its app.
+pub fn exeOf(h: HWND) -> WString {
+    let mut pid = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return WString::new() };
+        let (mut buf, mut n) = ([0u16; 1024], 1024u32);
+        let ok = QueryFullProcessImageNameW(p, PROCESS_NAME_FORMAT(0), PWSTR(buf.as_mut_ptr()), &mut n).is_ok();
+        let _ = CloseHandle(p);
+        if ok { WString(buf[..n as usize].to_vec()) } else { WString::new() }
+    }
 }
 pub fn appOf(h: HWND) -> App {
     let mut a = App::default();
@@ -738,27 +749,60 @@ fn putAcross(h: HWND, n: &RECT, work: &RECT, otherScaling: bool, more: SET_WINDO
     putWindow(h, n, more);
     putWindow(h, n, more)
 }
+// To make a thread takes longer than to wake one, and each is busy until the program listens that it moves something for. So a spare one is always waiting.
+struct Movers { jobs: std::collections::VecDeque<Box<dyn FnOnce() + Send>>, all: usize, idle: usize }
+static g_movers: std::sync::Mutex<Movers> = std::sync::Mutex::new(Movers { jobs: std::collections::VecDeque::new(), all: 0, idle: 0 });
+static g_moverWakes: std::sync::Condvar = std::sync::Condvar::new();
+const kMovers: (usize, usize) = (3, 24); // that many wait, and there are never more: programs that never listen again
+fn moversNow() -> std::sync::MutexGuard<'static, Movers> { g_movers.lock().unwrap_or_else(|e| e.into_inner()) }
+/// So many are ready that the first windows need not wait for one
+pub fn moversReady() {
+    let mut m = moversNow();
+    while m.idle < kMovers.0 + m.jobs.len() && m.all < kMovers.1 {
+        m.all += 1;
+        m.idle += 1; // it will be in a moment
+        std::thread::spawn(|| {
+            unsafe { let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL); } // a program that starts keeps all processors busy; this sleeps nearly always
+            let mut m = moversNow();
+            loop {
+                if let Some(job) = m.jobs.pop_front() {
+                    m.idle -= 1;
+                    drop(m);
+                    job();
+                    m = moversNow();
+                    m.idle += 1;
+                }
+                else if m.idle > kMovers.0 { m.idle -= 1; m.all -= 1; return; }
+                else { m = g_moverWakes.wait(m).unwrap_or_else(|e| e.into_inner()); }
+            }
+        });
+    }
+}
 /// Puts a window on another monitor this instant, also while its program is busy starting and hears nothing. Most calls that move the window of another
 /// program ask that program first. With SWP_NOSENDCHANGING and without a new size Windows moves the window and only then tells its program; the call
 /// comes back when that has listened, so it runs in a thread that nobody waits for. That thread then also corrects the size.
 /// False: it is there already, or cannot be moved.
 pub fn moveAtOnce(h: HWND, to: HMONITOR) -> bool {
-    static busy: AtomicI32 = AtomicI32::new(0); // how many of them are on their way
     let from = monitorOf(h);
     let (Some(a), Some(b)) = (info(from), info(to)) else { return false };
     let mut r = RECT::default();
     unsafe { if from == to || IsIconic(h).as_bool() || GetWindowRect(h, &mut r).is_err() { return false; } }
-    if busy.fetch_add(1, SeqCst) >= 20 { busy.fetch_sub(1, SeqCst); return false; } // programs that never listen again
-    let (from, to, h) = (Sent(from), Sent(to), Sent(h));
-    std::thread::spawn(move || {
-        let (from, to, h) = (from.take(), to.take(), h.take());
+    let it = (Sent(from), Sent(to), Sent(h), Sent(a), Sent(b), Sent(r));
+    let job = move || {
+        let (from, to, h, a, b, r) = (it.0.take(), it.1.take(), it.2.take(), it.3.take(), it.4.take(), it.5.take());
         let n = if unsafe { IsZoomed(h) }.as_bool() { filling(&r, &a, &b, dpiOf(from), dpiOf(to)) } else { placeOn(&r, &a.rcWork, &b.rcWork, 96, 96, false) };
         unsafe {
             let _ = SetWindowPos(h, None, n.left, n.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING);
             if IsWindow(Some(h)).as_bool() && monitorOf(h) == to { settle(h, &r, &a, &b, dpiOf(from), dpiOf(to)); }
         }
-        busy.fetch_sub(1, SeqCst);
-    });
+    };
+    {
+        let mut m = moversNow();
+        if m.jobs.len() >= 8 { return false; }
+        m.jobs.push_back(Box::new(job));
+    }
+    g_moverWakes.notify_one();
+    moversReady();
     true
 }
 /// Where a maximized window lies on b that filled a like r: its frame is outside the monitor

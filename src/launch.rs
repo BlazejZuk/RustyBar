@@ -4,7 +4,6 @@
 //! moves it if it turns up on the wrong monitor.
 use crate::common::*;
 use std::ops::Bound::{Excluded, Unbounded};
-use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use windows::core::BOOL;
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
 use windows::Win32::Storage::FileSystem::{CreateFileW, DeleteFileW, GetFileSize, MoveFileExW, ReadFile, WriteFile, CREATE_ALWAYS, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_MODE, FILE_SHARE_READ, MOVEFILE_REPLACE_EXISTING, OPEN_EXISTING};
@@ -30,15 +29,27 @@ pub fn windowOf(k: usize) -> HWND { HWND(k as *mut _) }
 pub struct Moment {
     knowing: bool, known: BTreeSet<usize>,
     waiting: Vec<Waiting>,
-    start: HMONITOR, startUntil: u64, startBefore: BTreeSet<usize>, fromDesktop: bool,
-    icon: Icon, iconBefore: BTreeSet<usize>, iconPress: Option<POINT>,
-    fronts: [HWND; 2], folderAt: u64, acts: Vec<Act>,
+    asked: Asked,
+    fronts: [HWND; 2], folderAt: u64,
     rules: Rules, homes: Vec<ChoiceRow>, last: Vec<ChoiceRow>,
     windows: Vec<(HWND, App, u64)>, // with when it was used
 }
 // All of it is copies; the handles in it are numbers to Windows, good in any thread
 unsafe impl Send for Moment {}
 unsafe impl Sync for Moment {}
+/// What the person did last that can bring a window. Both threads look at the mouse and the keyboard (`lookAround`), so this is always the newest.
+#[derive(Clone)]
+struct Asked {
+    start: HMONITOR, startUntil: u64, startBefore: BTreeSet<usize>, fromDesktop: bool,
+    icon: Icon, iconBefore: BTreeSet<usize>, iconPress: Option<POINT>,
+    acts: Vec<Act>,
+}
+fn askedNow() -> Asked {
+    Asked {
+        start: g_startMon.v(), startUntil: g_startUntil.v(), startBefore: g_startBefore.copy(), fromDesktop: g_fromDesktop.v(),
+        icon: g_icon.v(), iconBefore: g_iconBefore.copy(), iconPress: g_iconPress.v(), acts: g_acts.copy(),
+    }
+}
 /// A started app whose window is still to come
 #[derive(Clone)]
 struct Waiting { id: u32, owner: u32, pid: u32, app: App, mon: HMONITOR, size: i32, deadline: u64, before: BTreeSet<usize> }
@@ -48,7 +59,7 @@ pub struct Home { pub mon: HMONITOR, pub why: &'static str, pub size: i32, pub l
 /// The person clicked or pressed a key: when, and on which monitor
 #[derive(Clone, Copy)]
 struct Act { at: u64, mon: HMONITOR }
-static g_acts: G<Vec<Act>> = G::new(Vec::new()); // the last ones: a program that needs long for its window was asked for by one of those before it started
+static g_acts: Shared<Vec<Act>> = Shared::new(Vec::new()); // the last ones: a program that needs long for its window was asked for by one of those before it started
 static g_moment: std::sync::Mutex<Option<std::sync::Arc<Moment>>> = std::sync::Mutex::new(None);
 /// The newest one that the bars made, for the thread at the door
 pub fn momentLast() -> Option<std::sync::Arc<Moment>> { g_moment.lock().unwrap_or_else(|e| e.into_inner()).clone() }
@@ -59,10 +70,8 @@ pub fn moment() -> std::sync::Arc<Moment> {
     let waiting = g_launches.get().iter().map(|l| Waiting { id: l.id, owner: l.owner, pid: l.pid, app: l.app.clone(), mon: l.mon, size: l.size, deadline: l.deadline, before: l.before.clone() }).collect();
     let (homes, last) = choicesNow();
     let p = std::sync::Arc::new(Moment {
-        knowing: g_knowing.v(), known: g_known.copy(), waiting,
-        start: g_startMon.v(), startUntil: g_startUntil.v(), startBefore: g_startBefore.copy(), fromDesktop: g_fromDesktop.v(),
-        icon: g_icon.v(), iconBefore: g_iconBefore.copy(), iconPress: g_iconPress.v(),
-        fronts: g_fronts.v(), folderAt: g_folderAt.v(), acts: g_acts.copy(), rules: g_rules.v(), homes, last,
+        knowing: g_knowing.v(), known: g_known.copy(), waiting, asked: askedNow(),
+        fronts: g_fronts.v(), folderAt: g_folderAt.v(), rules: g_rules.v(), homes, last,
         windows: g_windows.all().iter().map(|w| (w.hwnd, w.app.clone(), w.used)).collect(),
     });
     *g_moment.lock().unwrap_or_else(|e| e.into_inner()) = Some(p.clone());
@@ -110,31 +119,31 @@ impl Patience {
 
 #[derive(Clone, Copy)]
 struct Hold { mon: HMONITOR, until: u64, how: i32, again: i32, at: u64, most: i32, patience: Patience, late: u64 } // how: as in place(); its size is checked again a few times. most: how often it may be maximized again, 0 if it was not. late: how much longer a jump back is undone, unless the person moved it
-static g_pressed: G<u64> = G::new(0); // when a mouse button or the Windows key was last seen down
-static g_hand: G<u64> = G::new(0); // when a mouse button or one of Ctrl, Shift, Alt and Windows was last seen down: a window can be moved with them
+static g_pressed: Shared<u64> = Shared::new(0); // when a mouse button or the Windows key was last seen down
+static g_hand: Shared<u64> = Shared::new(0); // when a mouse button or one of Ctrl, Shift, Alt and Windows was last seen down: a window can be moved with them
 static g_holds: G<BTreeMap<usize, Hold>> = G::new(BTreeMap::new()); // windows to keep in place while they finish starting
 
 // After the Start menu was used on a monitor, the next new window belongs there.
-static g_startMon: G<HMONITOR> = G::new(NO_MONITOR);
-static g_startUntil: G<u64> = G::new(0);
-static g_startBefore: G<BTreeSet<usize>> = G::new(BTreeSet::new());
+static g_startMon: Shared<HMONITOR> = Shared::new(NO_MONITOR);
+static g_startUntil: Shared<u64> = Shared::new(0);
+static g_startBefore: Shared<BTreeSet<usize>> = Shared::new(BTreeSet::new());
 static g_startIgnored: G<u64> = G::new(0);     // Windows can still report Start after we closed it: not a new use of it
-static g_fromDesktop: G<bool> = G::new(false); // it was the desktop, not Start
-static g_desktop: G<HWND> = G::new(NO_WINDOW);
+static g_fromDesktop: Shared<bool> = Shared::new(false); // it was the desktop, not Start
+static g_desktop: Shared<HWND> = Shared::new(NO_WINDOW);
 
 // After a click or Enter in a folder window or on the desktop, the next new window belongs on that monitor. It can take a few seconds,
 // or longer if its program started in that time. The window of a .bat file does not count: what that starts is still to come.
 #[derive(Clone, Copy)]
 struct Icon { mon: HMONITOR, from: u64, to: u64, folder: HWND, pid: u32, until: u64 } // folder: null for the desktop; pid: the program that showed its first window, and until when more of them count
-static g_icon: G<Icon> = G::new(Icon { mon: NO_MONITOR, from: 0, to: 0, folder: NO_WINDOW, pid: 0, until: 0 });
-static g_iconBefore: G<BTreeSet<usize>> = G::new(BTreeSet::new()); // the windows that could be seen then
+static g_icon: Shared<Icon> = Shared::new(Icon { mon: NO_MONITOR, from: 0, to: 0, folder: NO_WINDOW, pid: 0, until: 0 });
+static g_iconBefore: Shared<BTreeSet<usize>> = Shared::new(BTreeSet::new()); // the windows that could be seen then
 fn iconUsed(mon: HMONITOR, folder: HWND) {
     let now = ticks();
     if now > g_icon.v().from + unsafe { GetDoubleClickTime() } as u64 { g_iconBefore.set(appWindowsNow()); }
     g_icon.set(Icon { mon, from: now, to: now + 10000, folder, pid: 0, until: 0 });
 }
 // Folders open things as soon as the button goes down, and an app that is loaded already shows its window before it is up again.
-static g_iconPress: G<Option<POINT>> = G::new(None); // where a folder or the desktop was pressed, None: the last press was somewhere else
+static g_iconPress: Shared<Option<POINT>> = Shared::new(None); // where a folder or the desktop was pressed, None: the last press was somewhere else
 fn iconPressed(mon: HMONITOR, folder: HWND, at: POINT) { iconUsed(mon, folder); g_iconPress.set(Some(at)); }
 fn iconLeft() { let i = g_icon.v(); g_icon.set(Icon { to: min(i.to, ticks()), ..i }); }
 /// When its program started, as ticks() would have said it then
@@ -162,7 +171,7 @@ fn iconOpened(h: HWND, a: &App) {
 /// Others show what was opened in a window that is there already: it comes to the front, and the person did not go to it
 fn iconBrings(h: HWND) {
     let i = g_icon.v();
-    if h == i.folder || i.folder.0.is_null() || i.mon.0.is_null() || ticks() > i.to || !g_iconBefore.get().contains(&key(h)) || !isAppWindow(h, false) || monitorOf(h) == i.mon { return; }
+    if h == i.folder || i.folder.0.is_null() || i.mon.0.is_null() || ticks() > i.to || !g_iconBefore.change(|s| s.contains(&key(h))) || !isAppWindow(h, false) || monitorOf(h) == i.mon { return; }
     if g_holds.get().get(&key(h)).is_some_and(|o| o.until >= i.from + holdsFor()) { return; } // it got its place since then
     let m = match g_rules.v().desktop { 0 => i.mon, 1 => mainMonitor(), _ => return };
     unsafe {
@@ -255,7 +264,7 @@ pub fn launchApp(a: &App, mon: HMONITOR, owner: Option<&App>, files: Option<&[WS
     let app = owner.unwrap_or(a).clone();
     let from = mon;
     let rule = ruleOf(&app);
-    let own = if rule.strict { moment().ruled(&app, &rule.monitor) } else { NO_MONITOR };
+    let own = if rule.strict { moment().ruled(&Who { h: NO_WINDOW, app: app.clone().into(), exe: Default::default() }, &rule.monitor) } else { NO_MONITOR };
     let mon = if !own.0.is_null() { own } else if g_rules.v().bar != 0 { NO_MONITOR } else { mon };
     let before = appWindowsNow();
     let front = unsafe { GetForegroundWindow() };
@@ -523,8 +532,8 @@ fn mainMonitor() -> HMONITOR { unsafe { MonitorFromPoint(pt(0, 0), MONITOR_DEFAU
 // progress. Windows puts these on the main monitor or where the last one was; they belong beside their folder.
 static g_folderAt: G<u64> = G::new(0); // when the last new folder window came
 fn isFolder(h: HWND) -> bool { let c = className(h); c == "CabinetWClass" || c == "ExploreWClass" }
-fn isExplorers(a: &App) -> bool { // Explorer has some of its windows shown by these two
-    let e = lower(baseName(&a.target));
+fn isExplorers(exe: &WString) -> bool { // Explorer has some of its windows shown by these two
+    let e = lower(baseName(exe));
     e == "explorer.exe" || e == "rundll32.exe" || e == "dllhost.exe"
 }
 pub fn hasTitleBar(h: HWND) -> bool { unsafe { GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_CAPTION.0 == WS_CAPTION.0 } }
@@ -539,28 +548,36 @@ fn dialogShown(h: HWND) {
     if !unsafe { IsWindowVisible(h) }.as_bool() || isCloaked(h) || !isDialog(h) { return; }
     let p = moment();
     if !g_known.get().insert(key(h)) || !g_knowing.v() { return; }
-    let a = appOf(h);
-    let m = doorSays(h).map_or_else(|| p.dialogHome(h, &a), |o| o.mon);
-    if isExplorers(&a) { logf!("{} shows a dialog, {}", baseName(&a.target), className(h)); }
+    let new = Who::of(h);
+    let m = doorSays(h).map_or_else(|| p.dialogHome(&new), |o| o.mon);
+    if isExplorers(new.exe()) { logf!("{} shows a dialog, {}", new.exe(), className(h)); }
     if !m.0.is_null() && monitorOf(h) != m { place(h, m, "opened from a folder", -1); }
 }
 
 // ---- where a new window belongs ------------------------------------------------
 fn pidOf(h: HWND) -> u32 { let mut pid = 0u32; unsafe { GetWindowThreadProcessId(h, Some(&mut pid)); } pid }
+/// A new window and its app. All about an app takes a while to find out, its program is known at once.
+pub struct Who { h: HWND, app: std::cell::OnceCell<App>, exe: std::cell::OnceCell<WString> }
+impl Who {
+    pub fn of(h: HWND) -> Who { Who { h, app: Default::default(), exe: Default::default() } }
+    fn app(&self) -> &App { self.app.get_or_init(|| appOf(self.h)) }
+    /// Without its folder, in small letters
+    fn exe(&self) -> &WString { self.exe.get_or_init(|| lower(baseName(&self.app.get().map_or_else(|| exeOf(self.h), |a| a.target.clone())))) }
+}
 impl Moment {
     /// The button is down, and not just since it opened something: a window that comes now may be a tab that is being pulled out of another
     fn pulling(&self) -> bool {
         if !held(VK_LBUTTON) { return false; }
         let mut p = POINT::default();
         unsafe { let _ = GetCursorPos(&mut p); }
-        !self.iconPress.is_some_and(|a| (a.x - p.x).abs() <= 10 && (a.y - p.y).abs() <= 10)
+        !self.asked.iconPress.is_some_and(|a| (a.x - p.x).abs() <= 10 && (a.y - p.y).abs() <= 10)
     }
     /// Many apps stay loaded when their window is closed and show the same one again. It was not there when the icon was used, so it counts as new.
-    pub fn cameBack(&self, h: HWND) -> bool { ticks() <= self.icon.to && self.known.contains(&key(h)) && !self.iconBefore.contains(&key(h)) }
+    pub fn cameBack(&self, h: HWND) -> bool { ticks() <= self.asked.icon.to && self.known.contains(&key(h)) && !self.asked.iconBefore.contains(&key(h)) }
     pub fn insists(&self) -> i32 { self.rules.insist }
     /// With what has happened since: the bars can be busy
     pub fn fresher(&self, new: HWND) -> Moment {
-        let mut p = self.clone();
+        let mut p = Moment { asked: askedNow(), ..self.clone() };
         let f = unsafe { GetForegroundWindow() };
         if f != new && f != p.fronts[0] && isAppWindow(f, false) { p.fronts = [f, p.fronts[0]]; }
         p
@@ -569,7 +586,7 @@ impl Moment {
     pub fn isNew(&self, h: HWND) -> bool { self.knowing && (!self.known.contains(&key(h)) || self.cameBack(h)) }
     /// Whether a new window was opened from an icon
     fn fromIcon(&self, h: HWND) -> bool {
-        let (now, i) = (ticks(), self.icon);
+        let (now, i) = (ticks(), self.asked.icon);
         if i.mon.0.is_null() || now > i.from + 60000 { return false; }
         let pid = pidOf(h);
         if i.pid != 0 && (pid == i.pid || startedBy(pid, i.pid)) { return now < i.until; }
@@ -577,55 +594,57 @@ impl Moment {
         let started = born + 700 >= i.from && born <= i.to; // a press can be noticed half a second late
         started || (now <= i.to && !self.pulling())
     }
-    fn withOthers(&self, a: &App, h: HWND) -> HMONITOR { // where its window is that was used last
+    fn withOthers(&self, new: &Who) -> HMONITOR { // where its window is that was used last
         let mut m = NO_MONITOR;
         let mut last = 0u64;
         for (w, app, used) in &self.windows {
-            if *w != h && unsafe { IsWindow(Some(*w)).as_bool() } && (m.0.is_null() || *used > last) && sameApp(a, app) { m = monitorOf(*w); last = *used; }
+            if *w != new.h && unsafe { IsWindow(Some(*w)).as_bool() } && (m.0.is_null() || *used > last) && sameApp(new.app(), app) { m = monitorOf(*w); last = *used; }
         }
         m
     }
-    fn ruled(&self, a: &App, monitor: &WString) -> HMONITOR {
+    fn ruled(&self, w: &Who, monitor: &WString) -> HMONITOR {
         if *monitor == "main" { return mainMonitor(); }
         if *monitor == "mouse" { return withMouse(); }
-        if *monitor == "last" { monitorNamed(&choiceOf(&self.last, a)) } else { monitorNamed(monitor) }
+        if *monitor == "last" { monitorNamed(&choiceOf(&self.last, w.app())) } else { monitorNamed(monitor) }
     }
-    fn byItself(&self, a: &App, h: HWND) -> HMONITOR { // a window that nobody opened from a bar, Start or the desktop
+    fn byItself(&self, new: &Who) -> HMONITOR { // a window that nobody opened from a bar, Start or the desktop
         match self.rules.other {
             1 => return withMouse(),
             2 => {
-                for f in self.fronts { unsafe { if !f.0.is_null() && f != h && IsWindow(Some(f)).as_bool() && !IsIconic(f).as_bool() { return MonitorFromWindow(f, MONITOR_DEFAULTTONEAREST); } } }
+                for f in self.fronts { unsafe { if !f.0.is_null() && f != new.h && IsWindow(Some(f)).as_bool() && !IsIconic(f).as_bool() { return MonitorFromWindow(f, MONITOR_DEFAULTTONEAREST); } } }
                 return withMouse();
             }
             3 => return mainMonitor(),
-            4 => return self.withOthers(a, h),
-            5 => return self.ruled(a, &w("last")),
-            6 => return self.besideFolder(h, a),
+            4 => return self.withOthers(new),
+            5 => return self.ruled(new, &w("last")),
+            6 => return self.besideFolder(new),
             _ => {}
         }
-        let beside = self.besideFolder(h, a);
-        if !beside.0.is_null() { beside } else { self.askedFrom(h, a) }
+        let beside = self.besideFolder(new);
+        if !beside.0.is_null() { beside } else { self.askedFrom(new) }
     }
     /// The monitor on which the person clicked or pressed something to get this window. Null: it came by itself, like those of programs that
     /// start with Windows or of one that has news.
-    fn askedFrom(&self, h: HWND, a: &App) -> HMONITOR {
-        if isFolder(h) && isExplorers(a) && self.fronts.iter().any(|&f| f != h && isFolder(f)) && ticks() < self.folderAt + 10000 { return NO_MONITOR; } // brought back, as in besideFolder
+    fn askedFrom(&self, new: &Who) -> HMONITOR {
+        let h = new.h;
+        if isFolder(h) && isExplorers(new.exe()) && self.fronts.iter().any(|&f| f != h && isFolder(f)) && ticks() < self.folderAt + 10000 { return NO_MONITOR; } // brought back, as in besideFolder
         let born = startOf(pidOf(h));
-        let young = self.acts.iter().rev().find(|x| x.at <= born + 700 && born <= x.at + 3000); // it is noticed up to half a second late
-        young.or(self.acts.last().filter(|x| ticks() <= x.at + 3000)).map_or(NO_MONITOR, |x| x.mon)
+        let young = self.asked.acts.iter().rev().find(|x| x.at <= born + 700 && born <= x.at + 3000); // it is noticed up to half a second late
+        young.or(self.asked.acts.last().filter(|x| ticks() <= x.at + 3000)).map_or(NO_MONITOR, |x| x.mon)
     }
-    fn besideFolder(&self, h: HWND, a: &App) -> HMONITOR {
-        if !isExplorers(a) { return NO_MONITOR; }
+    fn besideFolder(&self, new: &Who) -> HMONITOR {
+        if !isExplorers(new.exe()) { return NO_MONITOR; }
+        let h = new.h;
         unsafe {
             let owner = GetAncestor(h, GA_ROOTOWNER);
             let from = if owner != h && IsWindowVisible(owner).as_bool() { Some(owner) }
                 else { // Alt+Tab, the task view and the like are Explorer's too, without a title bar
-                    self.fronts.into_iter().find(|&f| !f.0.is_null() && f != h && IsWindow(Some(f)).as_bool() && IsWindowVisible(f).as_bool() && (hasTitleBar(f) || !isExplorers(&appOf(f))))
+                    self.fronts.into_iter().find(|&f| !f.0.is_null() && f != h && IsWindow(Some(f)).as_bool() && IsWindowVisible(f).as_bool() && (hasTitleBar(f) || !isExplorers(&exeOf(f))))
                 };
             let Some(f) = from else { return NO_MONITOR };
             let front = className(GetForegroundWindow());
             if owner == h && (front == "Progman" || front == "WorkerW") { return NO_MONITOR; } // the desktop is in use, not a folder
-            if IsIconic(f).as_bool() || !isExplorers(&appOf(f)) { return NO_MONITOR; }
+            if IsIconic(f).as_bool() || !isExplorers(&exeOf(f)) { return NO_MONITOR; }
             // Several folders one after the other: Explorer brings back those that were open when Windows ended, each to its place.
             if isFolder(h) && isFolder(f) && ticks() < self.folderAt + 10000 { return NO_MONITOR; }
             MonitorFromWindow(f, MONITOR_DEFAULTTONEAREST)
@@ -633,11 +652,12 @@ impl Moment {
     }
     /// Where a dialog belongs: beside its folder, to the desktop's icon, and if it asks something, to the window that it belongs to. Others that
     /// belong to a window, such as the tools of a program, can have been put on another monitor on purpose.
-    fn dialogHome(&self, h: HWND, a: &App) -> HMONITOR {
+    fn dialogHome(&self, new: &Who) -> HMONITOR {
+        let h = new.h;
         if self.pulling() { return NO_MONITOR; }
-        if isExplorers(a) {
-            if self.fromDesktop && self.startOpen() { return self.homeOf(h, a, false).mon; }
-            let m = self.besideFolder(h, a);
+        if isExplorers(new.exe()) {
+            if self.asked.fromDesktop && self.startOpen() { return self.homeOf(new, false).mon; }
+            let m = self.besideFolder(new);
             if !m.0.is_null() { return m; }
         }
         if self.rules.other != 0 && self.rules.other != 2 { return NO_MONITOR; }
@@ -645,42 +665,45 @@ impl Moment {
         let owner = unsafe { GetAncestor(h, GA_ROOTOWNER) };
         if !asks || owner == h { return NO_MONITOR; }
         if isAppWindow(owner, false) && !unsafe { IsIconic(owner) }.as_bool() { return monitorOf(owner); }
-        self.byItself(a, h)
+        self.byItself(new)
     }
-    fn startOpen(&self) -> bool { !self.start.0.is_null() && ticks() < self.startUntil }
+    fn startOpen(&self) -> bool { !self.asked.start.0.is_null() && ticks() < self.asked.startUntil }
     /// Which of the started apps this window belongs to
-    fn launchOf(&self, h: HWND, a: &App) -> Option<&Waiting> {
+    fn launchOf(&self, new: &Who) -> Option<&Waiting> {
+        let h = new.h;
         let (now, pid) = (ticks(), pidOf(h));
         // Once it is here, another copy of the same app that somebody else starts is not ours.
         self.waiting.iter().rev().filter(|l| now <= l.deadline && !l.before.contains(&key(h)))
-            .find(|l| (if l.owner != 0 { pid == l.owner || startedBy(pid, l.owner) } else { sameApp(&l.app, a) }) || startedBy(pid, l.pid))
+            .find(|l| (if l.owner != 0 { pid == l.owner || startedBy(pid, l.owner) } else { sameApp(&l.app, new.app()) }) || startedBy(pid, l.pid))
     }
     /// Where a window belongs that was not started from a bar, why, and the size its app always gets
-    fn homeOf(&self, h: HWND, a: &App, isNew: bool) -> Home {
+    fn homeOf(&self, new: &Who, isNew: bool) -> Home {
+        let h = new.h;
         let fresh = isNew && !self.pulling();
-        let chosen = ruleFrom(&choiceOf(&self.homes, a));
+        let chosen = if self.homes.is_empty() { AppRule::default() } else { ruleFrom(&choiceOf(&self.homes, new.app())) };
         let rule = if fresh { chosen.clone() } else { AppRule::default() };
-        let home = if fresh { self.ruled(a, &rule.monitor) } else { NO_MONITOR };
+        let home = if fresh { self.ruled(new, &rule.monitor) } else { NO_MONITOR };
         let to = |mon: HMONITOR, why: &'static str, size: i32| Home { mon, why, size, launch: None };
         if !home.0.is_null() { return to(home, "always opens there", rule.place); }
-        if self.startOpen() && !self.startBefore.contains(&key(h)) {
-            let how = if self.fromDesktop { self.rules.desktop + (self.rules.desktop > 0) as i32 } else { self.rules.start }; // the desktop has no "with the mouse"
-            let m = match how { 0 => self.start, 1 => withMouse(), 2 => mainMonitor(), _ => NO_MONITOR };
-            return to(m, if self.fromDesktop { "opened from the desktop" } else { "started from Start" }, rule.place);
+        if self.startOpen() && !self.asked.startBefore.contains(&key(h)) {
+            let how = if self.asked.fromDesktop { self.rules.desktop + (self.rules.desktop > 0) as i32 } else { self.rules.start }; // the desktop has no "with the mouse"
+            let m = match how { 0 => self.asked.start, 1 => withMouse(), 2 => mainMonitor(), _ => NO_MONITOR };
+            return to(m, if self.asked.fromDesktop { "opened from the desktop" } else { "started from Start" }, rule.place);
         }
         if isNew && self.fromIcon(h) {
-            let m = match self.rules.desktop { 0 => self.icon.mon, 1 => mainMonitor(), _ => NO_MONITOR };
-            return to(m, if !self.icon.folder.0.is_null() { "opened from a folder" } else { "opened from the desktop" }, chosen.place);
+            let m = match self.rules.desktop { 0 => self.asked.icon.mon, 1 => mainMonitor(), _ => NO_MONITOR };
+            return to(m, if !self.asked.icon.folder.0.is_null() { "opened from a folder" } else { "opened from the desktop" }, chosen.place);
         }
         if !fresh { return to(NO_MONITOR, "", rule.place); }
-        let m = self.byItself(a, h);
+        let m = self.byItself(new);
         to(m, if !m.0.is_null() { "opened by itself" } else { "has a place of its own" }, rule.place)
     }
     /// The same for every window that has just come: one of an app from a bar, a dialog, or any other
-    pub fn home(&self, h: HWND, a: &App) -> Home {
-        if !wouldBeAppWindow(h, false) { return Home { mon: if isDialog(h) { self.dialogHome(h, a) } else { NO_MONITOR }, why: "opened from a folder", size: -1, launch: None }; }
-        if let Some(l) = self.launchOf(h, a) { return Home { mon: l.mon, why: "started from taskbar", size: l.size, launch: Some(l.id) }; }
-        self.homeOf(h, a, self.isNew(h))
+    pub fn home(&self, new: &Who) -> Home {
+        let h = new.h;
+        if !wouldBeAppWindow(h, false) { return Home { mon: if isDialog(h) { self.dialogHome(new) } else { NO_MONITOR }, why: "opened from a folder", size: -1, launch: None }; }
+        if let Some(l) = self.launchOf(new) { return Home { mon: l.mon, why: "started from taskbar", size: l.size, launch: Some(l.id) }; }
+        self.homeOf(new, self.isNew(h))
     }
 }
 
@@ -694,12 +717,12 @@ fn shown(h: HWND) -> bool {
     if !there { lookAgain(h); }
     let p = moment(); // as it is before this window counts as one that was there
     let new = p.isNew(h);
-    g_iconBefore.get().insert(key(h));
+    g_iconBefore.change(|s| s.insert(key(h)));
     let first = g_known.get().insert(key(h)) && g_knowing.v();
     if !new && g_launches.get().is_empty() && !p.startOpen() { return true; }
     let a = appOf(h);
     // The door was there first, and the window has its place already. What it decided counts: now it can look different, with the window in front.
-    let home = doorSays(h).unwrap_or_else(|| p.home(h, &a));
+    let home = doorSays(h).unwrap_or_else(|| p.home(&Who { h, app: a.clone().into(), exe: Default::default() }));
     if let Some(id) = home.launch {
         let pid = pidOf(h);
         let mut all = g_launches.get();
@@ -718,9 +741,9 @@ fn shown(h: HWND) -> bool {
         return true;
     }
     let opened = new && p.fromIcon(h);
-    if p.startOpen() && !p.startBefore.contains(&key(h)) { g_startMon.set(NO_MONITOR); }
+    if p.startOpen() && !p.asked.startBefore.contains(&key(h)) { g_startMon.set(NO_MONITOR); }
     if first && isFolder(h) { g_folderAt.set(now); }
-    else if first && isExplorers(&a) { logf!("{} shows a window, {}", baseName(&a.target), className(h)); }
+    else if first && isExplorers(&a.target) { logf!("{} shows a window, {}", baseName(&a.target), className(h)); }
     if !home.mon.0.is_null() || home.size != 0 { place(h, home.mon, home.why, home.size); }
     else if first { logf!("{} stays on the {}", baseName(&a.target), monitorLabel(monitorOf(h), true)); }
     if opened { iconOpened(h, &a); }
@@ -731,7 +754,7 @@ fn shown(h: HWND) -> bool {
 // That window comes to the front and is brought to the monitor of the file, unless it seems that
 // the person went to it: with the mouse, Alt+Tab or the Windows key.
 fn openedFromDesktop(h: HWND) -> bool {
-    if !g_fromDesktop.v() || g_startMon.v().0.is_null() || ticks() > g_startUntil.v() || !g_startBefore.get().contains(&key(h)) || monitorOf(h) == g_startMon.v() || !isAppWindow(h, false) { return false; }
+    if !g_fromDesktop.v() || g_startMon.v().0.is_null() || ticks() > g_startUntil.v() || !g_startBefore.change(|s| s.contains(&key(h))) || monitorOf(h) == g_startMon.v() || !isAppWindow(h, false) { return false; }
     for k in [VK_MENU, VK_LWIN, VK_RWIN] { if held(k) { return false; } }
     unsafe {
         let mut p = POINT::default();
@@ -795,89 +818,77 @@ pub fn launchStartClosed() {
 /// A quick program can show its window before the next look at the mouse
 fn lookAgain(new: HWND) {
     launchDesktopTick();
-    g_startBefore.get().remove(&key(new));
-    g_iconBefore.get().remove(&key(new));
+    wasNotThere(new);
 }
-// Apps opened from an icon or the menu of the desktop, or from a folder, belong to that monitor too. There is no
-// event for a click there, so this looks at the mouse buttons and at what is under the pointer.
-pub fn launchDesktopTick() {
-    let now = ticks();
-    let state = || { let i = g_icon.v(); (i.from, i.to, i.pid, g_startMon.v(), g_startUntil.v(), g_fromDesktop.v(), g_iconPress.v(), g_acts.get().last().map(|x| x.at)) };
-    let was = state();
-    lookAround();
-    g_looked.store(now, SeqCst);
-    if state() != was { momentTell(); }
+/// The same for the thread at the door
+pub fn lookFor(new: HWND) {
+    let Some(p) = momentLast() else { return };
+    lookAround(|h| p.known.contains(&key(h)));
+    wasNotThere(new);
+}
+fn wasNotThere(new: HWND) {
+    g_startBefore.change(|s| s.remove(&key(new)));
+    g_iconBefore.change(|s| s.remove(&key(new)));
 }
 /// The keys that can open something, besides Enter. One that was down before does not count again: some stay down for as long as a game is played.
-fn keyPressed() -> bool {
-    static down: G<BTreeSet<u16>> = G::new(BTreeSet::new());
+fn keyPressed(down: &mut BTreeSet<u16>) -> bool {
     let mut any = false;
     for k in [VK_SPACE, VK_LCONTROL, VK_RCONTROL, VK_LMENU, VK_RMENU, VK_LWIN, VK_RWIN, VK_APPS, VK_DELETE, VK_ESCAPE].into_iter().map(|k| k.0).chain(VK_F1.0..=VK_F12.0) {
         let s = unsafe { GetAsyncKeyState(k as i32) };
-        let was = down.get().contains(&k);
-        any |= s != 0 && !was;
-        if s < 0 { down.get().insert(k); } else if was { down.get().remove(&k); }
+        any |= s != 0 && !down.contains(&k);
+        if s < 0 { down.insert(k); } else { down.remove(&k); }
     }
     any
 }
 /// Remembers where the person did something last. A key has no place: it is meant for the window in front.
-fn acted(press: bool, enter: bool) {
-    if !keyPressed() && !press && !enter { return; }
+fn acted(press: bool) {
     let f = unsafe { GetForegroundWindow() };
     if !hasTitleBar(f) && fills(f) && isAppWindow(f, false) && (!press || withMouse() == monitorOf(f)) { return; } // a game: what comes meanwhile comes by itself
-    let mon = if press || !isAppWindow(f, false) { withMouse() } else { monitorOf(f) };
-    let mut all = g_acts.get();
-    if all.len() >= 24 { all.remove(0); }
-    all.push(Act { at: ticks(), mon });
+    let a = Act { at: ticks(), mon: if press || !isAppWindow(f, false) { withMouse() } else { monitorOf(f) } };
+    g_acts.change(|all| {
+        if all.len() >= 24 { all.remove(0); }
+        all.push(a);
+    });
 }
-pub static g_looked: AtomicU64 = AtomicU64::new(0); // when it did that last
-fn lookAround() {
-    static was: G<bool> = G::new(false);
-    static last: G<u64> = G::new(0);
+/// What a look at the mouse and the keyboard keeps for the next one: whether a button and Enter were down, when the desktop was pressed, the other keys
+struct Look { was: bool, entered: bool, last: u64, down: BTreeSet<u16> }
+static g_look: std::sync::Mutex<Look> = std::sync::Mutex::new(Look { was: false, entered: false, last: 0, down: BTreeSet::new() });
+static g_presses: Shared<(u64, bool)> = Shared::new((0, false)); // how many there were, and whether the last one was with the left button
+/// Apps opened from an icon or the menu of the desktop, or from a folder, belong to that monitor too. There is no event for a click there, so this
+/// looks at the mouse buttons and at what is under the pointer. The bars do it a few times a second, and the door when a window has come: whoever is
+/// first sees a press, and both know of it then. known: whether that window was there before.
+fn lookAround(known: impl Fn(HWND) -> bool) {
+    let mut look = match g_look.try_lock() { Ok(l) => l, Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(), Err(_) => return };
     // The lowest bit: pressed and let go again since the last look.
     let (left, right) = unsafe { (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16, GetAsyncKeyState(VK_RBUTTON.0 as i32) as u16) };
     let down = (left | right) & 0x8000 != 0;
-    let press = !was.v() && (down || (left | right) & 1 != 0);
-    was.set(down);
-    static entered: G<bool> = G::new(false);
-    let enter = unsafe { GetAsyncKeyState(VK_RETURN.0 as i32) } as u16;
-    acted(press, enter != 0 && !entered.v());
-    if enter != 0 && !entered.v() {
+    let press = !look.was && (down || (left | right) & 1 != 0);
+    look.was = down;
+    let key_ = unsafe { GetAsyncKeyState(VK_RETURN.0 as i32) } as u16;
+    let enter = key_ != 0 && !look.entered;
+    look.entered = key_ & 0x8000 != 0;
+    if keyPressed(&mut look.down) || press || enter { acted(press); }
+    if enter {
         let f = unsafe { GetForegroundWindow() };
         if isFolder(f) { iconUsed(monitorOf(f), f); }
     }
-    entered.set(enter & 0x8000 != 0);
-    if [VK_MENU, VK_LWIN, VK_RWIN].into_iter().any(held) { iconLeft(); } // to another window by keyboard
+    if [VK_MENU, VK_LWIN, VK_RWIN].into_iter().any(held) { iconLeft(); g_fromDesktop.set(false); } // to another window by keyboard
     if down || press || [VK_MENU, VK_LWIN, VK_RWIN, VK_CONTROL, VK_SHIFT, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2].into_iter().any(held) { g_hand.set(ticks()); }
     if press || down || held(VK_LWIN) || held(VK_RWIN) { g_pressed.set(ticks()); }
     if g_startMon.v().0.is_null() { g_fromDesktop.set(false); }
-    if g_fromDesktop.v() { // going to another window by keyboard
-        for k in [VK_MENU, VK_LWIN, VK_RWIN] { if held(k) { g_fromDesktop.set(false); } }
-    }
-    static front: G<HWND> = G::new(NO_WINDOW);
-    let fg = unsafe { GetForegroundWindow() };
-    let other = fg != front.v();
-    front.set(fg);
-    if !press { iconBrings(fg); }
-    if !press {
-        if !other || !openedFromDesktop(fg) { return; }
-        let m = if g_rules.v().desktop == 1 { mainMonitor() } else { g_startMon.v() };
-        g_startMon.set(NO_MONITOR);
-        place(fg, m, "shows something from the desktop", -1);
-        return;
-    }
+    if !press { return; }
     let mut p = POINT::default();
     let mut h;
     unsafe {
         let _ = GetCursorPos(&mut p);
-        if left & 1 != 0 || left & 0x8000 != 0 { barsCovered(true); }
         h = WindowFromPoint(p);
         if !h.0.is_null() { h = GetAncestor(h, GA_ROOT); }
     }
     let c = className(h);
     let now = ticks();
+    g_presses.change(|n| *n = (n.0 + 1, left != 0));
     g_iconPress.set(None);
-    let known = g_known.get().contains(&key(h)); // one that came just now was not there to be clicked
+    let known = known(h); // one that came just now was not there to be clicked
     if isFolder(h) {
         let mut r = RECT::default();
         let m = monitorOf(h);
@@ -887,11 +898,11 @@ fn lookAround() {
         else if known { iconPressed(m, h, p); }
     }
     else if c == "Progman" || c == "WorkerW" { iconPressed(unsafe { MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST) }, NO_WINDOW, p); }
-    else if !g_icon.v().folder.0.is_null() && !hasTitleBar(h) && !c.isAt(0, 6, "Shell_") && isExplorers(&appOf(h)) { iconPressed(g_icon.v().mon, g_icon.v().folder, p); } // the menu of the folder
-    else if !g_icon.v().mon.0.is_null() && lower(baseName(&appOf(h).target)) == "openwith.exe" { iconPressed(g_icon.v().mon, g_icon.v().folder, p); } // which app shall open it
+    else if !g_icon.v().folder.0.is_null() && !hasTitleBar(h) && !c.isAt(0, 6, "Shell_") && isExplorers(&exeOf(h)) { iconPressed(g_icon.v().mon, g_icon.v().folder, p); } // the menu of the folder
+    else if !g_icon.v().mon.0.is_null() && lower(baseName(&exeOf(h))) == "openwith.exe" { iconPressed(g_icon.v().mon, g_icon.v().folder, p); } // which app shall open it
     else if known || isAppWindow(h, false) || c.isAt(0, 9, "RustyBar.") || c.isAt(0, 6, "Shell_") { iconLeft(); }
     if c == "Progman" || c == "WorkerW" {
-        if !g_fromDesktop.v() || now.wrapping_sub(last.v()) > unsafe { GetDoubleClickTime() } as u64 { g_startBefore.set(appWindowsNow()); }
+        if !g_fromDesktop.v() || now.wrapping_sub(look.last) > unsafe { GetDoubleClickTime() } as u64 { g_startBefore.set(appWindowsNow()); }
         g_desktop.set(h);
         g_startMon.set(unsafe { MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST) });
         g_fromDesktop.set(true);
@@ -899,7 +910,26 @@ fn lookAround() {
     else if isAppWindow(h, false) || c.isAt(0, 9, "RustyBar.") { g_startMon.set(NO_MONITOR); g_fromDesktop.set(false); return; }
     // Anything else is the desktop's own menu.
     g_startUntil.set(now + 6000);
-    last.set(now);
+    look.last = now;
+}
+pub fn launchDesktopTick() {
+    static seen: G<u64> = G::new(0);
+    static front: G<HWND> = G::new(NO_WINDOW);
+    lookAround(|h| g_known.get().contains(&key(h)));
+    let (n, left) = g_presses.v();
+    let fg = unsafe { GetForegroundWindow() };
+    let other = fg != front.v();
+    front.set(fg);
+    if n != seen.v() {
+        seen.set(n);
+        if left { barsCovered(true); }
+        return;
+    }
+    iconBrings(fg);
+    if !other || !openedFromDesktop(fg) { return; }
+    let m = if g_rules.v().desktop == 1 { mainMonitor() } else { g_startMon.v() };
+    g_startMon.set(NO_MONITOR);
+    place(fg, m, "shows something from the desktop", -1);
 }
 
 pub fn fills(h: HWND) -> bool { // the whole monitor, as a full screen does

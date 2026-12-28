@@ -4,12 +4,12 @@
 //! (`Moment` in launch.rs) as soon as a window is made, moves it in a way that does not wait for its program (`moveAtOnce`), and does so again when the
 //! program puts it somewhere else. The bars do the rest once it is shown (`launchOnShown`): its size, bringing it to the front, the log.
 use crate::common::*;
-use std::sync::atomic::Ordering::SeqCst;
+use std::time::{Duration, Instant};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
-use windows::Win32::System::SystemInformation::{GetTickCount, GetTickCount64};
-use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL};
+use windows::Win32::System::SystemInformation::GetTickCount64;
+use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, SwitchToThread, THREAD_PRIORITY_TIME_CRITICAL};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetLastInputInfo, LASTINPUTINFO, VIRTUAL_KEY, VK_LBUTTON, VK_LWIN, VK_RWIN};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VIRTUAL_KEY, VK_LBUTTON, VK_LWIN, VK_RWIN};
 
 /// A new window. until: how long it is kept on its monitor; shown: when it was seen first, 0: not yet; thread: the one that made it
 #[derive(Clone, Copy)]
@@ -30,19 +30,11 @@ fn say(h: HWND, home: Option<Home>) {
     match home { Some(o) => { s.insert(key(h), Sent(o)); } None => { s.remove(&key(h)); } }
 }
 
-/// The bars look at the mouse and the keyboard only a few times a second. If something was pressed since then, they look now.
-fn barsLook() {
-    let mut i = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
-    unsafe {
-        if !GetLastInputInfo(&mut i).as_bool() || GetTickCount().wrapping_sub(i.dwTime) as u64 > ticks().saturating_sub(g_looked.load(SeqCst)) { return; }
-        SendMessageTimeoutW(g_mainWnd.v(), WM_LOOK, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG | SMTO_BLOCK, 10, None);
-    }
-}
 /// Something happened to a window: it was made, shown, brought to the front
-fn look(h: HWND, moved: bool) {
+fn look(h: HWND, moved: bool, since: Instant) {
     let k = key(h);
     let known = g_guests.get().get(&k).copied();
-    if let Some(g) = known { keep(h, g); return; }
+    if let Some(g) = known { keep(h, g, since); return; }
     if moved { return; }
     unsafe { if GetAncestor(h, GA_PARENT) != GetDesktopWindow() || IsIconic(h).as_bool() { return; } }
     let seen = isSeen(h);
@@ -50,17 +42,19 @@ fn look(h: HWND, moved: bool) {
     let app = wouldBeAppWindow(h, false);
     if !app && !isDialog(h) { return; }
     if !hasTitleBar(h) && (seen || !mayGrowUp(h)) && (!seen || fills(h)) { return; }
-    barsLook();
+    lookFor(h);
     let Some(s) = momentLast().map(|s| s.fresher(h)) else { return };
     if !s.isNew(h) { return; } // the bars were faster
-    let home = s.home(h, &appOf(h));
+    let home = s.home(&Who::of(h));
     if home.mon.0.is_null() { return; }
     let thread = unsafe { GetWindowThreadProcessId(h, None) };
     say(h, Some(home));
     let g = Guest { home, until: ticks() + kHidden, shown: 0, moves: 0, unseen: false, thread };
     g_guests.get().insert(k, g);
+    keep(h, g, since);
     listen(h, thread);
-    keep(h, g);
+    let g = g_guests.get().get(&k).copied();
+    if let Some(g) = g { keep(h, g, since); } // it may have been moved again before we could hear of it
 }
 /// Without a title bar it may be a game, or the helper of a program that has only a tray icon. Others get their title bar a moment later.
 fn mayGrowUp(h: HWND) -> bool {
@@ -70,8 +64,8 @@ fn mayGrowUp(h: HWND) -> bool {
 }
 /// Whether the person has it in the hand: dragged, or moved with the Windows key
 fn inHand(g: &Guest) -> bool { g.shown != 0 && ticks() > g.shown + 300 && (held(VK_LBUTTON) || held(VK_LWIN) || held(VK_RWIN)) }
-/// It stays on its monitor, or comes there
-fn keep(h: HWND, mut g: Guest) {
+/// It stays on its monitor, or comes there. since: when we heard of it
+fn keep(h: HWND, mut g: Guest, since: Instant) {
     let now = ticks();
     let seen = isSeen(h);
     if now > g.until || inHand(&g) { leave(h); return; }
@@ -84,7 +78,10 @@ fn keep(h: HWND, mut g: Guest) {
     if g.moves < 12 && !unsafe { IsIconic(h) }.as_bool() && monitorOf(h) != g.home.mon && !(seen && !hasTitleBar(h) && fills(h)) && moveAtOnce(h, g.home.mon) {
         g.moves += 1;
         if !seen { g.unseen = true; }
-        logf!("moved {} {}", baseName(&appOf(h).target), if !seen { ws!("before it is shown") } else { ws!("at once, {} ms after it was shown", now - g.shown) });
+        let asked = since.elapsed();
+        while monitorOf(h) != g.home.mon && since.elapsed() < asked + Duration::from_millis(1) { unsafe { let _ = SwitchToThread(); } } // the next event is not to find it where it was
+        let (took, late, k) = (since.elapsed().as_micros(), now - g.shown, key(h));
+        logLater(move || format!("moved {} {}, in {took} us", baseName(&exeOf(windowOf(k))), if seen { format!("at once, {late} ms after it was shown") } else { "before it is shown".into() }));
     }
     if let Some(o) = g_guests.get().get_mut(&key(h)) { *o = g; }
 }
@@ -107,11 +104,12 @@ fn listen(h: HWND, thread: u32) {
 unsafe extern "system" fn onEvent(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
     if obj != OBJID_WINDOW.0 || child != CHILDID_SELF as i32 || h.0.is_null() { return; }
     if ev == EVENT_SYSTEM_MOVESIZESTART || ev == EVENT_OBJECT_DESTROY { leave(h); return; } // the person drags it
-    look(h, ev == EVENT_OBJECT_LOCATIONCHANGE);
+    look(h, ev == EVENT_OBJECT_LOCATIONCHANGE, Instant::now());
 }
 /// Runs until the program ends
 pub fn doorOpen() {
     momentTell();
+    moversReady();
     std::thread::spawn(|| unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL); // it sleeps nearly always, and what it does takes less than a millisecond

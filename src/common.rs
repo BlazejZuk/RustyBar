@@ -82,7 +82,6 @@ pub struct AppRule {
 
 // ---- launch.cpp
 pub const WM_STARTED: u32 = WM_APP + 7;
-pub const WM_LOOK: u32 = WM_APP + 21; // look at the mouse and the keyboard now, a window has come
 
 // ---- jumplist.cpp
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)] pub enum JumpKind { #[default] Entry, Header, Separator }

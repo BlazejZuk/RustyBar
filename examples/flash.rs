@@ -144,6 +144,7 @@ fn main() { unsafe {
     CoInitializeEx(None, COINIT_APARTMENTTHREADED);
     let a: Vec<String> = std::env::args().collect();
     let s = screens();
+    for h in tops() { if class(h) == "UserOOBEWindowClass" { ShowWindowAsync(h, SW_HIDE); } } // a new Windows wants to be set up, on all of the screen
     let arg = |i: usize| a.get(i).cloned().unwrap_or_default();
     match arg(1).as_str() {
         "teach" => {
