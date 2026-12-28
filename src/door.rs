@@ -9,7 +9,7 @@ use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::{CreateWaitableTimerExW, GetCurrentThread, SetThreadPriority, SetWaitableTimer, SwitchToThread, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, INFINITE, THREAD_PRIORITY_TIME_CRITICAL, TIMER_ALL_ACCESS};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetLastInputInfo, LASTINPUTINFO, VIRTUAL_KEY, VK_LBUTTON, VK_LWIN, VK_RWIN};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetLastInputInfo, LASTINPUTINFO, VIRTUAL_KEY, VK_CONTROL, VK_LBUTTON, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT};
 
 /// A new window. until: how long it is kept on its monitor; shown: when it was seen first, 0: not yet; thread: the one that made it;
 /// asked: when it was told to move and has not done so yet, and where it was then; way: how it was moved the last time
@@ -32,6 +32,8 @@ fn isSeen(h: HWND) -> bool { unsafe { IsWindowVisible(h).as_bool() && !isCloaked
 
 /// Where the door has sent this window, None: it did not decide about it
 pub fn doorSays(h: HWND) -> Option<Home> { g_said.lock().unwrap_or_else(|e| e.into_inner()).get(&key(h)).map(|s| s.0) }
+/// The person wants it somewhere else, for example with the menu or a key of the bars: from now on it is left alone
+pub fn doorLets(h: HWND) { say(h, None); }
 fn say(h: HWND, home: Option<Home>) {
     let mut s = g_said.lock().unwrap_or_else(|e| e.into_inner());
     match home { Some(o) => { s.insert(key(h), Sent(o)); } None => { s.remove(&key(h)); } }
@@ -48,7 +50,7 @@ fn look(h: HWND, moved: bool, since: Instant) {
     if !momentLast().is_some_and(|s| s.isNew(h)) { return; }
     let app = wouldBeAppWindow(h, false);
     if !app && !isDialog(h) && !isSplash(h) { return; }
-    if app && !hasTitleBar(h) && (seen || !mayGrowUp(h)) && (!seen || fills(h)) { return; }
+    if app && !hasTitleBar(h) && (seen || !mayGrowUp(h)) && (!seen || covers(h)) { return; }
     let who = Who::of(h);
     let thread = unsafe { GetWindowThreadProcessId(h, None) };
     let mut last = HMONITOR::default();
@@ -77,12 +79,13 @@ fn look(h: HWND, moved: bool, since: Instant) {
 fn mayGrowUp(h: HWND) -> bool {
     let mut r = RECT::default();
     unsafe { let _ = GetWindowRect(h, &mut r); }
-    r.right - r.left >= 200 && r.bottom - r.top >= 150 && !fills(h)
+    r.right - r.left >= 200 && r.bottom - r.top >= 150 && !covers(h)
 }
-/// Whether the person has it in the hand: dragged, or moved with the Windows key
-fn inHand(g: &Guest) -> bool { g.shown != 0 && ticks() > g.shown + 300 && (held(VK_LBUTTON) || held(VK_LWIN) || held(VK_RWIN)) }
+/// Whether the person has it in the hand: dragged, or moved with keys, of Windows or of another program
+fn inHand(g: &Guest) -> bool { g.shown != 0 && ticks() > g.shown + 300 && [VK_LBUTTON, VK_LWIN, VK_RWIN, VK_CONTROL, VK_MENU, VK_SHIFT].into_iter().any(held) }
 /// It stays on its monitor, or comes there. since: when we heard of it
 fn keep(h: HWND, mut g: Guest, since: Instant) {
+    if doorSays(h).is_none() { leave(h); return; }
     let now = ticks();
     let at = corner(h);
     let waits = g.asked.is_some_and(|(t, was)| t.elapsed() < Duration::from_millis(50) && was == at);
@@ -98,7 +101,8 @@ fn keep(h: HWND, mut g: Guest, since: Instant) {
         g.until = now + holdTime(momentLast().map_or(0, |s| s.insists()));
         if g.unseen { settleShown(h); }
     }
-    let moves = again || may(&g) && !unsafe { IsIconic(h) }.as_bool() && monitorOf(h) != g.home.mon && !(seen && !hasTitleBar(h) && fills(h)) && {
+    // What covers a whole monitor without a title bar was put there on purpose: a slide show on the other monitor, or a game
+    let moves = again || may(&g) && !unsafe { IsIconic(h) }.as_bool() && monitorOf(h) != g.home.mon && !covers(h) && doorSays(h).is_some() && {
         let way = moveAtOnce(h, g.home.mon);
         asked = since.elapsed();
         g.way = way.or(g.way);

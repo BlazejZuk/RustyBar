@@ -252,6 +252,24 @@ fn aWindowThatIsNotShownYetMovesUnseen() {
     }
 }
 
+/// A game, a slide show or the picture on which a screenshot tool lets one mark a part stays on the monitors that its program chose
+#[test]
+fn whatCoversAMonitorIsLeftAlone() {
+    ownFolder();
+    unsafe {
+        let (x, y, w, h) = (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
+        let (one, two) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+        for (style, r, left) in [
+            (WS_POPUP, (x, y, w, h), true), (WS_POPUP, (0, 0, one, two), true), (WS_POPUP, (0, 0, one - 100, two), false),
+            (WS_POPUP, (100, 100, 400, 300), false), (WS_OVERLAPPEDWINDOW, (-8, -8, one + 16, two + 16), false),
+        ] {
+            let it = CreateWindowExW(WINDOW_EX_STYLE(0), windows::core::w!("Static"), windows::core::w!("covers"), style, r.0, r.1, r.2, r.3, None, None, None, None).unwrap();
+            assert_eq!(covers(it), left, "{r:?}");
+            DestroyWindow(it).unwrap();
+        }
+    }
+}
+
 /// Where a window waits that is on its way: out of sight, also when it grows, and still counted to its monitor
 #[test]
 fn aWindowOnItsWayCannotBeSeen() {
@@ -260,12 +278,13 @@ fn aWindowOnItsWayCannotBeSeen() {
     unsafe {
         let mut all: Vec<HMONITOR> = Vec::new();
         let _ = EnumDisplayMonitors(None, None, Some(one), LPARAM(&mut all as *mut _ as isize));
+        let many = all.len() > 2;
         for m in all {
             let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
             assert!(GetMonitorInfoW(m, &mut mi).as_bool());
             let (l, t, r, b) = (mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right, mi.rcMonitor.bottom);
             for window in [rc(l + 50, t + 50, l + 500, t + 400), rc(l - 8, t - 8, r + 8, b + 8), rc(r - 100, b - 100, r + 400, b + 300)] {
-                let (x, y) = besideAll(&window, &mi, m).expect("no place for it");
+                let Some((x, y)) = besideAll(&window, &mi, m) else { assert!(many, "no place for it"); continue }; // there can be others on all sides
                 let there = rc(x, y, x + (window.right - window.left) * 3 / 2, y + (window.bottom - window.top) * 3 / 2);
                 assert!(MonitorFromRect(&there, MONITOR_DEFAULTTONULL).0.is_null(), "it can be seen");
                 assert_eq!(MonitorFromRect(&rc(x, y, x + window.right - window.left, y + window.bottom - window.top), MONITOR_DEFAULTTONEAREST), m);

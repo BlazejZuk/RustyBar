@@ -1,7 +1,8 @@
-// A stand-in app for tests. testapp <title> <x> <y> [delay=ms] [jump=ms] [single] [max] [cls=Name] [w=..] [h=..] [blankicon] [goneicon] [cover] [lazy=ms] [late=ms] [stays] [hold=path] [dialog] [owned] [keeps] [hides=ms] [deaf=ms] [placed] [born] [asks[=alone|=tools]] [splash]
+// A stand-in app for tests. testapp <title> <x> <y> [delay=ms] [jump=ms] [single] [max] [cls=Name] [w=..] [h=..] [blankicon] [goneicon] [cover] [lazy=ms] [late=ms] [stays] [hold=path] [dialog] [owned] [keeps] [hides=ms] [grows] [deaf=ms] [placed] [born] [asks[=alone|=tools]] [splash]
 //   deaf: listens to nobody for that long before and after it shows its window, as programs do that load a lot; placed: takes its old place and shows
 //   itself in one call; born: can be seen as soon as it is made; asks: opens a message a moment later, alone: one that belongs to no window, tools: a window of its own instead; splash: a picture first; front: in front of all others
 //   hides: its window is there for that long before it is shown, and says in its title on which monitor it was then
+//   grows: with hides, without a title bar; before it is shown it covers the monitor that starts at x,y, as a slide show does
 //   keeps: closing only hides its window, as apps do that stay loaded; "single" shows it again
 //   dialog: without the two boxes for its size, as a window that asks something; owned: it belongs to another window of its program that is hidden
 //   lazy: answers nothing for that long after it is minimized; late: makes itself small that long after it was taken out of the maximized state
@@ -87,7 +88,7 @@ unsafe fn wWinMain() -> i32 {
     for i in 4..argc { if argv[i] == "aware" { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); } }
     let title = if argc > 1 { argv[1].clone() } else { w("None") }; let mut cls = w("TestApp");
     X.set(if argc > 3 { argv[2].toi() } else { 100 }); Y.set(if argc > 3 { argv[3].toi() } else { 100 });
-    let (mut delay, mut jump, mut wide, mut ht, mut hides) = (0, 0, 400, 300, 0); let (mut single, mut mx) = (false, false); let (mut cover, mut dialog, mut owned) = (false, false, false); let (mut deaf, mut placed, mut born, mut asks, mut splash, mut inFront) = (0, false, false, 0, false, false);
+    let (mut delay, mut jump, mut wide, mut ht, mut hides) = (0, 0, 400, 300, 0); let (mut single, mut mx) = (false, false); let (mut cover, mut dialog, mut owned, mut grows) = (false, false, false, false); let (mut deaf, mut placed, mut born, mut asks, mut splash, mut inFront) = (0, false, false, 0, false, false);
     for i in 4..argc {
         let a = &argv[i];
         if *a == "dialog" { dialog = true; }
@@ -100,6 +101,7 @@ unsafe fn wWinMain() -> i32 {
         if *a == "splash" { splash = true; }
         if *a == "front" { inFront = true; }
         if *a == "owned" { owned = true; }
+        if *a == "grows" { grows = true; }
         if *a == "cover" { cover = true; }   // a strip that lies over everything and is no app
         if a.isAt(0, 6, "delay=") { delay = wtoi(&a[6..]); }
         if a.isAt(0, 5, "lazy=") { lazy.set(wtoi(&a[5..])); }
@@ -135,7 +137,7 @@ unsafe fn wWinMain() -> i32 {
         while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {}
     }
     let owner = if owned { CreateWindowExW(WINDOW_EX_STYLE(0), &cls.h(), &w("Hidden").h(), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst), None).ok() } else { None };
-    let h = CreateWindowExW(if inFront { WS_EX_TOPMOST } else if cover { WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE } else if bar { WS_EX_TOOLWINDOW } else { WINDOW_EX_STYLE(0) }, &cls.h(), &title.h(), if bar || cover || wide >= 1000 { WS_POPUP } else if dialog { WS_CAPTION | WS_SYSMENU } else { WS_OVERLAPPEDWINDOW } | if born { WS_VISIBLE } else { WINDOW_STYLE(0) }, X.v(), Y.v(), wide, ht, owner, None, Some(inst), None).unwrap_or_default();
+    let h = CreateWindowExW(if inFront { WS_EX_TOPMOST } else if cover { WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE } else if bar { WS_EX_TOOLWINDOW } else { WINDOW_EX_STYLE(0) }, &cls.h(), &title.h(), if bar || cover || grows || wide >= 1000 { WS_POPUP } else if dialog { WS_CAPTION | WS_SYSMENU } else { WS_OVERLAPPEDWINDOW } | if born { WS_VISIBLE } else { WINDOW_STYLE(0) }, X.v(), Y.v(), wide, ht, owner, None, Some(inst), None).unwrap_or_default();
     let one = Some(HANDLE(1 as _));
     for i in 4..argc { if argv[i] == "blankicon" || argv[i] == "goneicon" {   // an icon with nothing in it, as some web apps of browsers have; one that is destroyed again
         let (hide, show) = ([0xFFu8; 128], [0u8; 128]);
@@ -149,9 +151,10 @@ unsafe fn wWinMain() -> i32 {
     for i in 4..argc { if argv[i] == "stays" { SetWindowsHookExW(WH_CBT, Some(stays), None, windows::Win32::System::Threading::GetCurrentThreadId()); } }
     if cls == "Windows.UI.Core.CoreWindow" { SetPropW(h, &w("start").h(), one); }
     if hides > 0 {
-        let until = GetTickCount64() + hides as u64;
         let mut m = MSG::default();
-        while GetTickCount64() < until { while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() { DispatchMessageW(&m); } Sleep(5); }
+        let mut waits = || { let until = GetTickCount64() + hides as u64; while GetTickCount64() < until { while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() { DispatchMessageW(&m); } Sleep(5); } };
+        waits();
+        if grows { SetWindowPos(h, None, X.v(), Y.v(), 1280, 800, SWP_NOZORDER | SWP_NOACTIVATE); waits(); }
         let mut r = RECT::default(); GetWindowRect(h, &mut r);
         SetWindowTextW(h, &(title.clone() + if r.left >= 1280 { " right" } else { " left" }).h());
     }

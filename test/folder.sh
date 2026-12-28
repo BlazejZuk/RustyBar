@@ -55,6 +55,7 @@ app 'C:\t\solo.exe' Main 1500 100 asks=tools; sleep 2; check "a window with tool
 S=.8 app 'C:\t\solo.exe' Main 1500 100 asks=tools; p click 1700 350; sleep 2.2; check "but comes beside its window when a click there opened it" "$(at Tools)" 1280; shut
 folder Folder 1500; xdotool mousemove 1700 250 mousedown 1; sleep .2; xdotool mousemove 1650 260; sleep .1; xdotool mousemove 300 500; sleep .2; xdotool mouseup 1; app 'C:\t\left.exe' Mine 1500 100; check "what is dragged opens where it is let go" "$(at Mine)" 0; shut
 folder Folder 1500; p click 100 600; app 'C:\t\left.exe' Mine 1500 100 front; check "a window that stays in front of all others keeps its place" "$(at Mine)" 1280; shut
+folder Folder 1500; p click 1700 250; app 'C:\t\left.exe' Show 0 0 grows hides=300; check "a slide show stays on the monitor that its program chose" "$(at 'Show left')" 0; shut
 folder Folder 1500; p click 1700 250; S=1.1 app 'C:\t\left.exe' Mine 100 100 splash; check "the picture that a program starts with comes here too" "$(at Splash)" 1280; sleep 1.5; check "and its window" "$(at Mine)" 1280; shut
 fi
 settings; echo "desktop=2" > "$CFG/rules.txt"; bar; folder Folder 1500; p click 1700 250; app 'C:\t\left.exe' Mine 100 100; check "and where the app likes if that is the rule" "$(at Mine)" 0; shut

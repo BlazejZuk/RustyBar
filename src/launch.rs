@@ -517,7 +517,7 @@ fn place(h: HWND, mut mon: HMONITOR, why: &str, mut how: i32) {
     unsafe {
         let _ = GetWindowRect(h, &mut r);
         infoOf(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut mi);
-        if sameRect(&r, &mi.rcMonitor) && (GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_CAPTION.0) != WS_CAPTION.0 { return; }
+        if covers(h) { return; }
         // Its monitor at once, whatever its program is doing. The rest comes in launchTick: many show their window and go on loading.
         let moves = !mon.0.is_null() && moveAtOnce(h, mon).is_some();
         if moves { patience.heard(false, ticks()); }
@@ -1015,6 +1015,13 @@ pub fn fills(h: HWND) -> bool { // the whole monitor, as a full screen does
     let (mut r, mut mi) = (RECT::default(), MONITORINFO::default());
     unsafe { GetWindowRect(h, &mut r).is_ok() && infoOf(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut mi) && sameRect(&r, &mi.rcMonitor) }
 }
+/// Without a title bar over a whole monitor or more: a game, a slide show, the picture on which one marks a part of the screen. Its place was chosen on purpose.
+pub fn covers(h: HWND) -> bool {
+    let (mut r, mut mi) = (RECT::default(), MONITORINFO::default());
+    !hasTitleBar(h) && unsafe { GetWindowRect(h, &mut r).is_ok() && infoOf(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut mi) } && surrounds(&r, &mi.rcMonitor)
+}
+/// Whether all of b is in a
+pub fn surrounds(a: &RECT, b: &RECT) -> bool { a.left <= b.left && a.top <= b.top && a.right >= b.right && a.bottom >= b.bottom }
 pub fn launchWaits(a: &App, mon: HMONITOR) -> bool { // it was started from that monitor and has not shown a window yet
     let now = ticks();
     for l in g_launches.get().iter() {
@@ -1066,7 +1073,7 @@ pub fn launchTick() {
             let ends = if o.patience.waits() { o.patience.over(now) } else { now > o.until + o.late };
             if ends || !IsWindow(Some(h)).as_bool() { g_holds.get().remove(&k); }
             else if !o.patience.waits() && now > o.until { // some go back only when they have loaded what they show
-                let game = !hasTitleBar(h) && fills(h);
+                let game = covers(h);
                 if away && (game || now < g_hand.v() + 1000) { g_holds.get().remove(&k); }
                 else if away && !heldUp(k, h, o, true, now) {
                     logf!("{} went back by itself", baseName(&appOf(h).target));
@@ -1109,6 +1116,7 @@ pub fn launchTick() {
 pub fn launchGone(h: HWND) { if g_known.get().remove(&key(h)) { momentTell(); } }
 
 pub fn launchForget(h: HWND) {
+    doorLets(h);
     g_holds.get().remove(&key(h));
     let a = appOf(h);
     for l in g_launches.get().iter_mut() {
