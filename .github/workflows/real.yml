@@ -25,6 +25,7 @@ jobs:
           path: |
             ~/.cargo/registry
             leaner/target
+            target
           key: real-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.sha }}
           restore-keys: real-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
       - run: rustup toolchain install --no-self-update
@@ -34,6 +35,14 @@ jobs:
           mkdir ..\out\test
           copy target\release\RustyBar.exe ..\out
           copy target\release\examples\*.exe ..\out\test
+          $env:RUSTFLAGS = '-C target-feature=+crt-static --cfg RUSTYBAR_TEST'
+          cargo build --release --bin RustyBar --target-dir target/test
+          mkdir ..\out\build
+          copy target\test\release\RustyBar.exe ..\out\build\RustyBar-test.exe
+      - run: |
+          cargo build --release --bin RustyBar
+          mkdir out\now
+          copy target\release\RustyBar.exe out\now
       - uses: actions/upload-artifact@v7
         with: { name: real, path: out, retention-days: 1 }
   tests:
@@ -41,7 +50,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [run, options, states, order, preview, rules, every, fullsize]
+        what: [run, options, states, order, preview, rules, every, fullsize, files, crash, keys, help, clicks, settings, folder, small, pages, calm]
+        version: [leaner]
+        include: # as it is now, to tell what is new
+          - { what: run, version: now }
+          - { what: states, version: now }
+          - { what: rules, version: now }
+          - { what: preview, version: now }
+          - { what: options, version: now }
     runs-on: windows-2025
     timeout-minutes: 12
     steps:
@@ -53,6 +69,6 @@ jobs:
         env: { GH_TOKEN: "${{ github.token }}" }
         run: ./test/windows/prepare.ps1
       - shell: bash
-        run: timeout 400 bash test/${{ matrix.what }}.sh 2>&1 | grep -av "^12-" ; mkdir -p shots; cp /tmp/pfx/*.png shots/ 2>/dev/null; cp "$APPDATA/RustyBar/log.txt" shots/ 2>/dev/null; true
+        run: set +e; [ ${{ matrix.version }} = now ] && cp now/RustyBar.exe RustyBar.exe; timeout 400 bash test/${{ matrix.what }}.sh 2>&1 | grep -av "^12-" ; mkdir -p shots; cp /tmp/pfx/*.png shots/ 2>/dev/null; cp "$APPDATA/RustyBar/log.txt" shots/ 2>/dev/null; true
       - uses: actions/upload-artifact@v7
-        with: { name: "shots-${{ matrix.what }}", path: shots, retention-days: 3, if-no-files-found: ignore }
+        with: { name: "shots-${{ matrix.what }}-${{ matrix.version }}", path: shots, retention-days: 3, if-no-files-found: ignore }
