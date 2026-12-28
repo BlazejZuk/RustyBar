@@ -76,6 +76,8 @@ Windows is the only target. Linux is just where Claude compiles and tests it.
   brings the window on the right monitor (`homeOfFile`) to the front before that. A window is moved over (`iconBrings`, "already open") only when its program has none there
   (`oneMoreOn`). Programs with a window for each file are in `ownWindows`. `PARTS=twins test/folder.sh` tries it with a stand-in (`tabs`), `test/windows/flash.ps1 -Set twins`
   in the lab with the real ones.
+- A folder that opens with a file selected (`/select`, "Show in folder") can lose that selection when its window crosses to another scaling before it is shown, now and then also without
+  RustyBar. Crossing after it is shown keeps it, but takes 0.3 s longer. In tests select the file (`select` in `examples/flash.rs`) before Enter.
 - Bring a minimized window back only through `activateWindow` in `launch.rs`: SW_RESTORE asked twice takes a maximized window out of that state.
   `test/states.sh` tries that with slow apps, and "show desktop" at the outermost pixel. Wine does not tell other programs whether a minimized window was maximized.
 - Without a mouse: in the settings window every control is a stop (`src/designer/stops.rs`): `clicked` makes one, `stop`, `called` and `label` name it, `together` makes a group
