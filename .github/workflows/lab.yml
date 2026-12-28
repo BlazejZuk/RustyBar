@@ -29,7 +29,7 @@ jobs:
       - shell: bash
         run: |
           cargo test --release --test quick --no-run
-          cp "$(ls -t target/release/deps/quick-*.exe | head -1)" target/release/examples/quick.exe
+          cp "$(find target/release -name 'quick-*.exe' -printf '%T@ %p\n' | sort -rn | head -1 | cut -d' ' -f2-)" target/release/examples/quick.exe
       - uses: actions/upload-artifact@v7
         with:
           name: lab

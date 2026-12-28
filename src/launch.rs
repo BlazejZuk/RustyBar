@@ -59,9 +59,9 @@ struct Waiting { id: u32, owner: u32, pid: u32, app: App, mon: HMONITOR, size: i
 /// Where a window belongs
 #[derive(Clone, Copy, PartialEq)]
 pub struct Home { pub mon: HMONITOR, pub why: &'static str, pub size: i32, pub launch: Option<u32> }
-/// The person clicked or pressed a key: when, and on which monitor
+/// The person clicked or pressed a key: when, and on which monitor. mouse: where it was let go counts
 #[derive(Clone, Copy)]
-struct Act { at: u64, mon: HMONITOR }
+struct Act { at: u64, mon: HMONITOR, mouse: bool }
 static g_acts: Shared<Vec<Act>> = Shared::new(Vec::new()); // the last ones: a program that needs long for its window was asked for by one of those before it started
 static g_moment: std::sync::Mutex<Option<std::sync::Arc<Moment>>> = std::sync::Mutex::new(None);
 /// The newest one that the bars made, for the thread at the door
@@ -675,6 +675,9 @@ impl Moment {
     /// start with Windows or of one that has news.
     fn askedFrom(&self, new: &Who) -> HMONITOR {
         let h = new.h;
+        // Such as a small video that stays in front of everything: somebody chose its place. Questions can stay in front as well.
+        let (style, ex) = unsafe { (GetWindowLongPtrW(h, GWL_STYLE) as u32, GetWindowLongPtrW(h, GWL_EXSTYLE) as u32) };
+        if ex & WS_EX_TOPMOST.0 != 0 && style & WS_THICKFRAME.0 != 0 && className(h) != "#32770" { return NO_MONITOR; }
         if isFolder(h) && isExplorers(new.exe()) && self.fronts.iter().any(|&f| f != h && isFolder(f)) && ticks() < self.folderAt + 10000 { return NO_MONITOR; } // brought back, as in besideFolder
         let born = startOf(pidOf(h));
         let young = self.asked.acts.iter().rev().find(|x| x.at <= born + 700 && born <= x.at + 3000); // it is noticed up to half a second late
@@ -912,15 +915,16 @@ fn keyPressed(down: &mut BTreeSet<u16>) -> bool {
 /// Remembers where the person did something last. A key has no place: it is meant for the window in front.
 fn acted(press: bool, f: HWND) {
     if isGame(f) && (!press || withMouse() == monitorOf(f)) { return; } // a game: what comes meanwhile comes by itself
-    let a = Act { at: ticks(), mon: if press || !isAppWindow(f, false) { withMouse() } else { monitorOf(f) } };
+    let a = Act { at: ticks(), mouse: press, mon: if press || !isAppWindow(f, false) { withMouse() } else { monitorOf(f) } };
     g_acts.change(|all| {
         if all.len() >= 24 { all.remove(0); }
         all.push(a);
     });
 }
 /// What a look at the mouse and the keyboard keeps for the next one: whether a button and Enter were down, when the desktop was pressed, the other keys
-struct Look { was: bool, entered: bool, last: u64, down: BTreeSet<u16> }
-static g_look: std::sync::Mutex<Look> = std::sync::Mutex::new(Look { was: false, entered: false, last: 0, down: BTreeSet::new() });
+/// from: where the button went down; drags: it was moved since
+struct Look { was: bool, entered: bool, last: u64, down: BTreeSet<u16>, from: (i32, i32), drags: bool }
+static g_look: std::sync::Mutex<Look> = std::sync::Mutex::new(Look { was: false, entered: false, last: 0, down: BTreeSet::new(), from: (0, 0), drags: false });
 static g_presses: Shared<(u64, bool)> = Shared::new((0, false)); // how many there were, and whether the last one was with the left button
 /// Apps opened from an icon or the menu of the desktop, or from a folder, belong to that monitor too. There is no event for a click there, so this
 /// looks at the mouse buttons and at what is under the pointer. The bars do it a few times a second, and the door when a window has come: whoever is
@@ -944,6 +948,14 @@ fn lookAround(fronts: [HWND; 2], known: &dyn Fn(HWND) -> bool, open: &dyn Fn() -
     let (left, right) = unsafe { (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16, GetAsyncKeyState(VK_RBUTTON.0 as i32) as u16) };
     let down = (left | right) & 0x8000 != 0;
     let press = !look.was && (down || (left | right) & 1 != 0);
+    if look.was || press {
+        let mut p = POINT::default();
+        unsafe { let _ = GetCursorPos(&mut p); }
+        if press { (look.from, look.drags) = ((p.x, p.y), false); }
+        // What is dragged opens where it is dropped, as a tab that is pulled out of its window, and no longer in the folder that it comes from.
+        if !look.drags && ((p.x - look.from.0).abs() > 10 || (p.y - look.from.1).abs() > 10) { look.drags = true; iconLeft(); }
+        if look.drags { g_acts.change(|all| if let Some(a) = all.last_mut().filter(|a| a.mouse) { (a.at, a.mon) = (ticks(), withMouse()); }); }
+    }
     look.was = down;
     let key_ = unsafe { GetAsyncKeyState(VK_RETURN.0 as i32) } as u16;
     let enter = key_ != 0 && !look.entered;
