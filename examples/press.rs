@@ -6,6 +6,9 @@
 //   press raw <seconds>        has Windows tell it (raw input)
 //   press batch <seconds> <ms> the same, but reads what has come only every so many ms, all at once
 //   press hook <seconds>       has Windows ask it (WH_MOUSE_LL)
+//   press down | up            holds the left button, lets it go
+//   press keydown | keyup <n>  the same with a key
+//   press front <title>        brings that window to the front
 #![allow(non_snake_case, non_upper_case_globals)]
 use rb::common::*;
 use std::mem::size_of;
@@ -36,6 +39,19 @@ fn main() { unsafe {
     let end = GetTickCount64() + n(1) * 1000;
     let ask = || GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16;
     match a[0].as_str() {
+        "down" => { mouse(MOUSEEVENTF_LEFTDOWN, 0); return; }
+        "up" => { mouse(MOUSEEVENTF_LEFTUP, 0); return; }
+        "keydown" | "keyup" => { let mut i = INPUT { r#type: INPUT_KEYBOARD, ..Default::default() }; i.Anonymous.ki = KEYBDINPUT { wVk: VIRTUAL_KEY(n(1) as u16), dwFlags: if a[0] == "keyup" { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, ..Default::default() }; SendInput(&[i], size_of::<INPUT>() as i32); return; }
+        "front" => {
+            let h = FindWindowW(None, &ws!("{}", a[1]).h()).unwrap_or_default();
+            let (me, front) = (GetCurrentThreadId(), GetWindowThreadProcessId(GetForegroundWindow(), None));
+            let _ = AttachThreadInput(me, front, true); // or Windows would only let its button blink
+            let _ = SetForegroundWindow(h);
+            let _ = AttachThreadInput(me, front, false);
+            Sleep(100);
+            if GetForegroundWindow() != h { println!("  could not bring {} to the front", a[1]); }
+            return;
+        }
         "send" => { for i in 0..n(1) { mouse(MOUSEEVENTF_LEFTDOWN, 0); Sleep((30 + i * 37 % 81) as u32); mouse(MOUSEEVENTF_LEFTUP, 0); Sleep((250 + i * 53 % 170) as u32); } println!("pressed {} times", n(1)); return; }
         "move" => { let mut i = 0; while GetTickCount64() < end { mouse(MOUSEEVENTF_MOVE, if i % 2 == 0 { 1 } else { -1 }); i += 1; let t = std::time::Instant::now(); while (t.elapsed().as_micros() as u64) < n(2).max(20) { std::hint::spin_loop(); } } println!("moved {i} times"); return; }
         "look" | "two" => {
