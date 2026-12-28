@@ -97,7 +97,7 @@ if ($Bar) {
 }
 if ($Set -eq 'twins') {
     $i = 0; $name = "$(Split-Path -Leaf $exe)".ToLower()
-    foreach ($r in 'click', 'enter', 'desktop', 'desktop min', 'click max', 'enter min', 'desktop', 'bar', 'link', 'link min') {
+    foreach ($r in 'click', 'enter', 'enter still', 'enter again', 'enter max', 'desktop', 'enter') {
         $i++; $how, $state = -split $r; & $flash twins $name $(if ($how -eq 'bar') { 'Paper' } elseif ($how -eq 'desktop') { "$desk\f$i.lnk" } else { "C:\lab\f$i.lnk" }) $how 1 5000 "p$i-" "$App $r" "$state"; if ($i -lt 5) { shot "twins-$App-$i" }
     }
 }

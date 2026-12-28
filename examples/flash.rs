@@ -145,7 +145,7 @@ fn uncovered(x: i32, y: i32) { unsafe { for _ in 0..5 {
 } } }
 fn doubleClick(x: i32, y: i32) { unsafe { SetCursorPos(x, y); Sleep(120); mouse(MOUSEEVENTF_LEFTDOWN); Sleep(40); mouse(MOUSEEVENTF_LEFTUP); Sleep(90); mouse(MOUSEEVENTF_LEFTDOWN); Sleep(70); mouse(MOUSEEVENTF_LEFTUP); } }
 fn click(x: i32, y: i32) { unsafe { SetCursorPos(x, y); Sleep(500); mouse(MOUSEEVENTF_LEFTDOWN); Sleep(60); mouse(MOUSEEVENTF_LEFTUP); } }
-fn front(h: HWND) { unsafe { for _ in 0..10 { let mut i = INPUT { r#type: INPUT_MOUSE, ..Default::default() }; i.Anonymous.mi.dwFlags = MOUSEEVENTF_MOVE; send(&[i]); SetForegroundWindow(h); for _ in 0..8 { Sleep(40); if GetForegroundWindow() == h { return; } } press(VK_MENU); } } } // Alt opens the menu of a window that comes to the front late
+fn front(h: HWND) { unsafe { for _ in 0..10 { let mut i = INPUT { r#type: INPUT_MOUSE, ..Default::default() }; i.Anonymous.mi.dwFlags = MOUSEEVENTF_MOVE; send(&[i]); SetForegroundWindow(h); for _ in 0..8 { Sleep(40); if GetForegroundWindow() == h { return; } } println!("      Alt for {} {}, in front {} {}", program(h), class(h), program(GetForegroundWindow()), class(GetForegroundWindow())); press(VK_MENU); } } } // Alt opens the menu of a window that comes to the front late
 /// A folder window with that file selected, in the middle of the monitor
 fn folder(file: &str, screen: &RECT) -> Option<HWND> { unsafe {
     let old = tops();
@@ -246,7 +246,7 @@ fn twins(s: &[RECT], app: &str, file: &str, how: &str, ms: u32, word: &str, name
         else if how == "link" { // a window of another program, which has the app open something when it is clicked
             let h = tops().into_iter().find(|&h| title(h) == "Other"); if let Some(h) = h { SetWindowPos(h, None, s[1].left + 80, s[1].top + 200, 600, 400, SWP_NOZORDER); front(two[0]); front(h); } Sleep(500); h }
         else if how == "bar" { front(two[0]); tops().into_iter().find(|&h| class(h) == "RustyBar.Bar" && on(&rect(h), s) == 1) }
-        else { let f = folder(file, &s[1]); front(two[0]); Sleep(700); f };
+        else { let f = folder(file, &s[1]); if state != "still" { front(two[0]); Sleep(700); } f };
     let Some(f) = from else { println!("{name}: nothing to open it from"); return };
     if how == "click" || how == "enter" { front(f); Sleep(500); }
     let short = file.rsplit('\\').next().unwrap();
@@ -279,6 +279,7 @@ fn twins(s: &[RECT], app: &str, file: &str, how: &str, ms: u32, word: &str, name
         "link" => { click(x, y); shell(file); }
         _ => doubleClick(x, y),
     } } else { press(VK_RETURN); }
+    if state == "again" { Sleep(2500); println!("      again"); press(VK_RETURN); }
     Sleep(ms); stop.store(true, SeqCst); t.join();
     let is = two.map(|h| (rect(h), on(&rect(h), s), IsIconic(h).as_bool()));
     let has = two.map(|h| title(h).contains(word));
