@@ -23,4 +23,7 @@ at 345 72 1.5; check "undo there as well" "$(colour 1920) $(file monitor:)" "#FF
 begin 'volumeStep=2\nclick=1\n' --settings; at 290 22; at 1075 211 1; shot $PFX/e_step.png; check "a setting for all monitors counts for both, the look stays" "$(file volumeStep=1) $(file volumeStep=2) $(colour 1920)" "2 0 #FF0000"
 at 390 22; at 1000 580 1; at 1163 72 1.5; check "a design leaves alone what clicks do there" "$(file click=1) $(other 1920 '#FF0000')" "1 other"
 begin 'none=1\n' --design; at 1000 580 1; at 1163 72 1.5; check "a monitor without a bar stays without" "$(bars) $(file none=1) $(file back=#FFFF0000)" "1 1 0"
+# a design that needs a new window (blur) replaces the bar of its own monitor alone
+begin '' --quiet; closeall; n=$(grep -ac 'bar on ' "$CFG/log.txt"); sed -i 's/^back=.*/back=#FFFF0000\nopacity=60\nblur=1/' "$CFG/design.txt"; p post RustyBar.Main RustyBar.DesignChanged 0 0; sleep 1.5
+check "a design with blur on one monitor leaves the bar of the other alone" "$(($(grep -ac 'bar on ' "$CFG/log.txt")-n)) $(bars) $(other 640 '#FF0000') $(other 1920 '#FF0000')" "1 2 other other"
 finish

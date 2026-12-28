@@ -109,14 +109,14 @@ pub fn mediaStart() {
             let presses = std::mem::take(&mut lock().presses);
             let mut v = Vec::new();
             if readMedia(&mut v, &presses) { fails = 0; }
-            else { fails += 1; if fails == 5 { logf!("media buttons: not available"); return; } }
+            else { fails += 1; if fails == 5 { logf!("media buttons: not available, asked again every minute"); } }
             {
                 let mut g = lock();
                 if !same(&v, &g.now) { g.now = v; let _ = PostMessageW(Some(g_mainWnd.v()), WM_STATUS_CHANGED, WPARAM(0), LPARAM(0)); }
             }
             // Players need a moment to report the new state after a press.
             g_read.store(GetTickCount64(), SeqCst);
-            WaitForSingleObject(g_wake.v(), if !presses.is_empty() { 200 } else if g_read.load(SeqCst) < g_wantedUntil.load(SeqCst) { 1000 } else { 15000 });
+            WaitForSingleObject(g_wake.v(), if fails >= 5 { 60000 } else if !presses.is_empty() { 200 } else if g_read.load(SeqCst) < g_wantedUntil.load(SeqCst) { 1000 } else { 15000 });
         }
     });
 }

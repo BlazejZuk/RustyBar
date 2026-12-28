@@ -113,7 +113,7 @@ fn main() {
             if h.0.is_null() { h = FindWindowExW(Some(HWND_MESSAGE), None, &v[2].h(), PCWSTR::null()).unwrap_or_default(); }
             let mut pid = 0u32;
             GetWindowThreadProcessId(h, Some(&mut pid));
-            if *m == "post" { Line::new().t(if !h.0.is_null() && PostMessageW(Some(h), n(3) as u32, WPARAM(n(4) as usize), LPARAM(n(5) as isize)).is_ok() { "sent\r\n" } else { "not sent\r\n" }).print(); }
+            if *m == "post" { Line::new().t(if !h.0.is_null() && PostMessageW(Some(h), if n(3) != 0 { n(3) as u32 } else { RegisterWindowMessageW(&v[3].h()) }, WPARAM(n(4) as usize), LPARAM(n(5) as isize)).is_ok() { "sent\r\n" } else { "not sent\r\n" }).print(); }
             if *m == "pid" { Line::new().t(&format!("{}\r\n", pid)).print(); }
             if *m == "crash" {
                 if let Ok(p) = OpenProcess(PROCESS_ALL_ACCESS, false, pid) {
