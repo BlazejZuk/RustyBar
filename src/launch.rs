@@ -776,9 +776,9 @@ impl Moment {
         to(m, if !m.0.is_null() { "opened by itself" } else { "has a place of its own" }, rule.place)
     }
     /// The windows of an app that can show what is opened, the one used last first and minimized ones at the end. Not its small windows, such as a video
-    /// that stays in front of everything.
+    /// that stays in front of everything, nor the private ones of Firefox, which have an ID of their own: it shows no file in them.
     pub fn windowsOf(&self, app: &App) -> Vec<HWND> {
-        let mut v: Vec<HWND> = self.windows.0.iter().filter(|w| sameApp(app, &w.1) && canShow(w.0)).map(|w| w.0).collect();
+        let mut v: Vec<HWND> = self.windows.0.iter().filter(|w| sameApp(app, &w.1) && canShow(w.0) && lower(&w.1.aumid).find("private", 0) == NPOS).map(|w| w.0).collect();
         if v.len() < 2 { return v; }
         let order = inOrder();
         v.sort_by_key(|&h| (unsafe { IsIconic(h) }.as_bool(), order.iter().position(|&o| o == h)));

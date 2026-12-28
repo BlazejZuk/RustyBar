@@ -80,9 +80,9 @@ fn handsOver(new: &Young, app: App) {
     // An app of which every window is a program of its own hands nothing over.
     if !open.iter().any(|o| !there(&o) && pidOf(*o) == pidOf(h)) || h == unsafe { GetForegroundWindow() } { return; }
     let age = ticks().saturating_sub(startedAt(new.p));
-    let tries = useFirst(h);
+    let there = useFirst(h);
     let k = key(h);
-    logLater(move || format!("{} is about to show something: its window on the {} comes first, {age} ms after the start{}", baseName(&exeOf(windowOf(k))), monitorLabel(monitorOf(windowOf(k)), true), if tries { "" } else { ", but does not come to the front" }));
+    logLater(move || format!("{} is about to show something: its window on the {} comes first, {age} ms after the start{}", baseName(&exeOf(windowOf(k))), monitorLabel(monitorOf(windowOf(k)), true), if there { "" } else { ", but does not come to the front" }));
 }
 /// Whether there is more on it than switches: a file, a folder or the address of a page. Other addresses, such as those of games, are orders to the
 /// app, which shows them in no window.
@@ -96,7 +96,7 @@ pub fn shows(line: &WString) -> bool {
     all.iter().any(|a| {
         if a.empty() || a[0] == b'-' as u16 || a[0] == b'/' as u16 { return false; }
         let end = a.findc(':', 0);
-        end == NPOS || end < 2 || a.substrn(0, end).0.iter().any(|&c| !(c as u8 as char).is_ascii_alphanumeric() && c != b'-' as u16) || ["http", "https", "file"].iter().any(|s| a.substrn(0, end) == *s)
+        end == NPOS || end < 2 || a.substrn(0, end).0.iter().any(|&c| c != b'-' as u16 && !u8::try_from(c).is_ok_and(|c| c.is_ascii_alphanumeric())) || ["http", "https", "file"].iter().any(|s| a.substrn(0, end) == *s)
     })
 }
 fn programOf(p: HANDLE) -> App {
