@@ -18,12 +18,14 @@ struct Guest { home: Home, until: u64, shown: u64, moves: u32, unseen: bool, thr
 static g_guests: G<BTreeMap<usize, Guest>> = G::new(BTreeMap::new());
 static g_ears: G<BTreeMap<u32, HWINEVENTHOOK>> = G::new(BTreeMap::new()); // threads of whose windows we hear when they move: all windows together would be far too many
 static g_game: G<bool> = G::new(false); // a full screen is in front: what comes meanwhile is not due to a click, and it needs all the time there is
+static g_back: G<Option<Instant>> = G::new(None); // when a program last put its window somewhere else after we had moved it
 static g_said: std::sync::Mutex<BTreeMap<usize, Sent<Home>>> = std::sync::Mutex::new(BTreeMap::new()); // where they go, for the bars
 
 // ms between two looks at the mouse and at Enter: while the person does something, for a minute afterwards, and later. A key or button is down for 60 or more,
 // and the bars alone would miss some of them: they look less often and can be busy.
 const kLook: [u32; 3] = [10, 60, 250];
 const kHidden: u64 = 5000; // that long it may take a program to show a window after it was made
+const kHurry: Duration = Duration::from_millis(30); // that long after a program put its window back it is watched without a pause: it is about to show it
 fn ticks() -> u64 { unsafe { GetTickCount64() } }
 fn held(k: VIRTUAL_KEY) -> bool { unsafe { GetAsyncKeyState(k.0 as i32) as u16 & 0x8000 != 0 } }
 fn isSeen(h: HWND) -> bool { unsafe { IsWindowVisible(h).as_bool() && !isCloaked(h) } }
@@ -89,11 +91,12 @@ fn keep(h: HWND, mut g: Guest, since: Instant) {
         g.until = now + holdTime(momentLast().map_or(0, |s| s.insists()));
         if g.unseen { settleShown(h); }
     }
-    // Some would fight for their place for ever
+    // Some would fight for their place for ever. What was needed before it could be seen must not be missing afterwards.
     let waits = g.asked.is_some_and(|(t, at)| t.elapsed() < Duration::from_millis(50) && at == corner(h));
     let at = corner(h);
-    if g.moves < 12 && !waits && !unsafe { IsIconic(h) }.as_bool() && monitorOf(h) != g.home.mon && !(seen && !hasTitleBar(h) && fills(h)) && moveAtOnce(h, g.home.mon) {
+    if g.moves < if seen { 20 } else { 12 } && !waits && !unsafe { IsIconic(h) }.as_bool() && monitorOf(h) != g.home.mon && !(seen && !hasTitleBar(h) && fills(h)) && moveAtOnce(h, g.home.mon) {
         g.moves += 1;
+        if g.moves > 1 { g_back.set(Some(Instant::now())); }
         if !seen { g.unseen = true; }
         let asked = since.elapsed();
         while monitorOf(h) != g.home.mon && since.elapsed() < asked + Duration::from_millis(1) { unsafe { let _ = SwitchToThread(); } } // the next event is not to find it where it was
@@ -171,6 +174,7 @@ pub fn doorOpen() {
             let often = watch() && !clock.0.is_null() && SetWaitableTimer(clock, &-5000, 0, None, None, false).is_ok(); // half a millisecond
             let wait = lookPause();
             if wait != INFINITE && looked.elapsed() >= Duration::from_millis(wait as u64) { looked = Instant::now(); lookFor(false); }
+            if often && g_back.v().is_some_and(|t| t.elapsed() < kHurry) { let _ = SwitchToThread(); continue; }
             MsgWaitForMultipleObjects(if often { Some(std::slice::from_ref(&clock)) } else { None }, false, wait, QS_ALLINPUT);
         }
     });

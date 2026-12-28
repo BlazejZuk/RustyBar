@@ -14,7 +14,7 @@ switch ($Set) {
     'code' {
         $zip = "$t\code.zip"; Invoke-WebRequest "https://update.code.visualstudio.com/latest/win32-$(if ($arm) { 'arm64' } else { 'x64' })-archive/stable" -OutFile $zip; New-Item -ItemType Directory -Force C:\code | Out-Null; tar -xf $zip -C C:\code
         link 'vscode' 'C:\code\Code.exe' '--user-data-dir C:\codedata --disable-extensions --skip-welcome --skip-release-notes --disable-workspace-trust'
-        $runs = @('vscode.lnk', 'max'), @('vscode.lnk', 'normal')
+        $runs = @('vscode.lnk', 'max'), @('vscode.lnk', 'normal'), @('vscode.lnk', 'max'), @('vscode.lnk', 'max')
     }
     'files' {
         'some text' | Set-Content C:\lab\note.txt
