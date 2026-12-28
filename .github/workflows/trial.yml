@@ -7,7 +7,7 @@ permissions:
   contents: read
 concurrency:
   group: trial-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 env:
   CARGO_TERM_COLOR: never
 jobs:
@@ -80,3 +80,24 @@ jobs:
       - name: Ideas
         shell: powershell
         run: ./test/windows/ideas.ps1 -Bar bin\leaner\RustyBar.exe
+  leaks:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [now, leaner]
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with: { name: bin, path: bin }
+      - name: Two monitors
+        shell: powershell
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: ./test/windows/second.ps1
+      - name: Leaks
+        shell: powershell
+        run: ./test/windows/leaks.ps1 -Bar bin\${{ matrix.version }}\RustyBar.exe -Name ${{ matrix.version }}

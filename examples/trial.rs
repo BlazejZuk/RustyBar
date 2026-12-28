@@ -4,6 +4,8 @@
 //   trial icon <ms> <seconds>            has a tray icon and changes its text every so many ms; tells how long Windows took for that
 //   trial suspend <program> <seconds>    stops that program and lets it go on
 //   trial events <seconds>               counts what the hooks and the shell hook of a taskbar hear
+//   trial churn <seconds>                opens and closes windows and tray icons all the time
+//   trial counts <what>                  handles, GDI and user objects, threads and memory of RustyBar
 //   trial close                          ends RustyBar as Exit does
 #![allow(non_snake_case, non_upper_case_globals)]
 use rb::common::*;
@@ -109,6 +111,35 @@ fn main() { unsafe {
             while seconds() - t < num(2) { pump(5); }
             for (e, n) in g_heard.get().iter() { println!("event {e:04x}: {} heard, {} about a window with a button", n.0, n.1); }
             for (e, n) in g_shell.get().iter() { println!("shell hook {e:04x}: {n}"); }
+        }
+        "churn" => {
+            let (t, mut n) = (seconds(), 0);
+            while seconds() - t < num(2) {
+                n += 1;
+                let h = made(Some(windowProc), &format!("Window {n}"), WS_OVERLAPPEDWINDOW | WS_VISIBLE, 200 + n % 7 * 300, 100 + n % 5 * 100);
+                let d = NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: h, uID: 6, uFlags: NIF_ICON | NIF_MESSAGE, uCallbackMessage: WM_APP + 1, hIcon: LoadIconW(None, IDI_WARNING).unwrap(), ..Default::default() };
+                let _ = Shell_NotifyIconW(NIM_ADD, &d);
+                for _ in 0..6 { pump(20); }
+                let _ = SetWindowTextW(h, &ws!("Another title {}", n).h());
+                let _ = ShowWindow(h, if n % 2 == 0 { SW_MINIMIZE } else { SW_MAXIMIZE });
+                for _ in 0..6 { pump(20); }
+                if n % 3 != 0 { let _ = Shell_NotifyIconW(NIM_DELETE, &d); } // the others just go
+                SetWindowLongPtrW(h, GWLP_WNDPROC, DefWindowProcW as *const () as isize);
+                let _ = DestroyWindow(h);
+                pump(20);
+            }
+            println!("{n} windows and icons came and went");
+        }
+        "counts" => {
+            use windows::Win32::System::ProcessStatus::*;
+            for p in pidsOf("rustybar.exe") {
+                let Ok(h) = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, false, p) else { continue };
+                let (mut n, mut m) = (0u32, PROCESS_MEMORY_COUNTERS_EX::default());
+                let _ = GetProcessHandleCount(h, &mut n);
+                let _ = GetProcessMemoryInfo(h, &mut m as *mut _ as *mut PROCESS_MEMORY_COUNTERS, size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32);
+                let (gdi, user) = (GetGuiResources(h, GR_GDIOBJECTS), GetGuiResources(h, GR_USEROBJECTS));
+                if user > 5 { println!("  {}: {n} handles, {gdi} GDI, {user} user objects, {} KB of its own", a[2], m.PrivateUsage / 1024); }
+            }
         }
         "close" => { if let Ok(h) = FindWindowW(wz!("RustyBar.Main"), None) { let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)); } Sleep(2500); }
         _ => println!("what?"),
