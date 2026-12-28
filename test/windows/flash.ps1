@@ -2,7 +2,7 @@
 #   flash.ps1 -Set code|files|own -Bar path: which ones, and with which RustyBar (none: without)
 param([string]$Set = 'own', [string]$Bar = '', [string]$Rules = '', [string]$Tools = './lab/debug/examples')
 $ErrorActionPreference = 'Continue'; $ProgressPreference = 'SilentlyContinue' # downloads take ten times as long with it
-$flash = Resolve-Path "$Tools/flash.exe"; $own = Resolve-Path "$Tools/testapp.exe"
+$flash = (Resolve-Path "$Tools/flash.exe").Path; $own = (Resolve-Path "$Tools/testapp.exe").Path
 $t = $env:RUNNER_TEMP; $shots = "$t\shots"; New-Item -ItemType Directory -Force $shots, 'C:\lab' | Out-Null
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 function shot($name) { try { $b = [System.Windows.Forms.SystemInformation]::VirtualScreen; $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height; $g = [System.Drawing.Graphics]::FromImage($i); $g.CopyFromScreen($b.Left, $b.Top, 0, 0, $i.Size); $i.Save("$shots\$name.png"); $g.Dispose(); $i.Dispose() } catch { Write-Host "no picture: $_" } }

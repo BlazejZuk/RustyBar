@@ -4,7 +4,6 @@
 //   flash open FILE enter 1 6000 NAME       the folder is on monitor 1 (counted from the left, from 0); Enter
 //   flash open FILE click 1 6000 NAME       the same with a double click
 //   flash teach FILE 0 max|normal|big NAME  opens it plainly, puts its window on monitor 0 and closes it, so that the app remembers that place
-//   flash close                             closes all windows that are not the machine's own
 #![allow(non_snake_case, non_upper_case_globals, unused_must_use)]
 use std::collections::BTreeMap;
 use std::sync::{atomic::{AtomicBool, Ordering::SeqCst}, Arc, Mutex};
@@ -132,9 +131,10 @@ fn place(h: HWND, name: &str) -> Option<(i32, i32)> { unsafe { // where that fil
     }
     None
 } }
-fn closeAll() { unsafe { for _ in 0..3 {
+/// What has come since then. Never the others: the program that runs all this has a window too.
+fn closeNew(old: &[HWND]) { unsafe { for _ in 0..3 {
     let mut any = false;
-    for h in tops() { if IsWindowVisible(h).as_bool() && counts(h) && !["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "ConsoleWindowClass", "Windows.UI.Core.CoreWindow"].contains(&class(h).as_str()) && !class(h).starts_with("RustyBar") && !cloaked(h) && !["runner.listener.exe", "hosted-compute-agent"].contains(&program(h).as_str()) { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)); any = true; } }
+    for h in tops() { if !old.contains(&h) && IsWindowVisible(h).as_bool() && !cloaked(h) && counts(h) && !["Windows.UI.Core.CoreWindow", "Shell_SecondaryTrayWnd"].contains(&class(h).as_str()) { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)); any = true; } }
     if !any { return; } Sleep(1200);
 } } }
 fn shell(file: &str) { let f = HSTRING::from(file); unsafe { ShellExecuteW(None, w!("open"), &f, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL); } }
@@ -146,7 +146,6 @@ fn main() { unsafe {
     let s = screens();
     let arg = |i: usize| a.get(i).cloned().unwrap_or_default();
     match arg(1).as_str() {
-        "close" => closeAll(),
         "teach" => {
             let (m, old) = (s[arg(3).parse::<usize>().unwrap()], tops());
             shell(&arg(2));
@@ -161,6 +160,7 @@ fn main() { unsafe {
         }
         "open" => {
             let (file, how, right, ms, name) = (arg(2), arg(3), arg(4).parse::<usize>().unwrap(), arg(5).parse::<u32>().unwrap(), arg(6));
+            let all = tops();
             let Some(f) = folder(&file, &s[right]) else { return };
             let at = if how == "click" { place(f, file.rsplit('\\').next().unwrap()) } else { None };
             if how == "click" && at.is_none() { println!("{name}: the file is not in the folder window"); }
@@ -171,7 +171,7 @@ fn main() { unsafe {
             { let (o, n, p) = (old.clone(), seen.clone(), stop.clone()); t.push(std::thread::spawn(move || watch(o, n, p))); }
             Sleep(700);
             let from = now();
-            if let Some((x, y)) = at { doubleClick(x, y); } else { press(VK_RETURN); }
+            if let Some((x, y)) = at { doubleClick(x, y); let mut p = POINT::default(); let ok = GetCursorPos(&mut p); let u = WindowFromPoint(p); if (p.x, p.y) != (x, y) || GetAncestor(u, GA_ROOT) != f { println!("{name}: meant {x},{y}, clicked {},{} {ok:?} on {} {}", p.x, p.y, program(u), class(GetAncestor(u, GA_ROOT))); } } else { press(VK_RETURN); }
             Sleep(ms);
             stop.store(true, SeqCst); for x in t { x.join(); }
             let ms = |t: i64| format!("{:.1}", (t - from) as f64 / 1000.0);
@@ -198,8 +198,8 @@ fn main() { unsafe {
             let big: Vec<_> = d.iter().filter(|x| x.screen != right && x.at >= from && x.r.right - x.r.left >= 200 && x.r.bottom - x.r.top >= 100).collect();
             let mut times: Vec<i64> = big.iter().map(|x| x.at).collect(); times.dedup();
             println!("      {name}: {} pictures of the wrong monitor changed{}; {} of the right one", times.len(), times.first().map_or(String::new(), |a| format!(" from {} to {}, first {:?}", ms(*a), ms(*times.last().unwrap()), { let r = big[0].r; (r.left, r.top, r.right, r.bottom) })), d.iter().filter(|x| x.screen == right && x.at >= from).count());
-            closeAll();
+            closeNew(&all);
         }
-        _ => println!("flash open|teach|close, see its first lines"),
+        _ => println!("flash open|teach, see its first lines"),
     }
 } }
