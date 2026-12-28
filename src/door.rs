@@ -40,8 +40,8 @@ fn look(h: HWND, moved: bool, since: Instant) {
     let seen = isSeen(h);
     if !momentLast().is_some_and(|s| s.isNew(h)) { return; }
     let app = wouldBeAppWindow(h, false);
-    if !app && !isDialog(h) { return; }
-    if !hasTitleBar(h) && (seen || !mayGrowUp(h)) && (!seen || fills(h)) { return; }
+    if !app && !isDialog(h) && !isSplash(h) { return; }
+    if app && !hasTitleBar(h) && (seen || !mayGrowUp(h)) && (!seen || fills(h)) { return; }
     lookFor(h);
     let Some(s) = momentLast().map(|s| s.fresher(h)) else { return };
     if !s.isNew(h) { return; } // the bars were faster

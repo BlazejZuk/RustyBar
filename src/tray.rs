@@ -377,9 +377,11 @@ pub fn trayMouseAt(h: HWND, id: u32, msg: u32, at: POINT) {
             lastWnd.set(h); lastId.set(id); lastMsg.set(if twice { 0 } else { msg }); lastAt.set(now);
             twice
         };
+        launchFromTray(t.hwnd, at, msg == WM_RBUTTONDOWN);
         tell(&t, if twice { msg + 2 } else { msg }, at); // xBUTTONDBLCLK = xBUTTONDOWN + 2
         return;
     }
+    if msg == WM_LBUTTONUP || msg == WM_MBUTTONUP { launchFromTray(t.hwnd, at, false); }
     tell(&t, msg, at);
     if t.version >= 3 && msg == WM_LBUTTONUP { tell(&t, NIN_SELECT, at); }
     if t.version >= 3 && msg == WM_RBUTTONUP { tell(&t, WM_CONTEXTMENU, at); }

@@ -36,8 +36,8 @@ switch ($Set) {
         # stand-ins for each way in which a program can show its window
         link 'busy' $own 'Busy 100 100 deaf=200'; link 'busymax' $own 'Busy 100 100 deaf=200 max'; link 'placed' $own 'Placed 100 100 placed'; link 'placedbusy' $own 'Placed 100 100 placed deaf=200'
         link 'placedmax' $own 'Placed 100 100 placed max deaf=100'; link 'born' $own 'Born 100 100 born deaf=100'; link 'hides' $own 'Hides 100 100 hides=100'; link 'jump' $own 'Jump 100 100 jump=1500'
-        link 'asks' $own 'Asks 100 100 asks'; link 'asksalone' $own 'Asks 100 100 asks=alone'; link 'quick' $own 'Quick 100 100'
-        $runs = 'quick', 'busy', 'busymax', 'placed', 'placedbusy', 'placedmax', 'born', 'hides', 'jump', 'asks', 'asksalone' | ForEach-Object { , @("$_.lnk", 'none') }
+        link 'asks' $own 'Asks 100 100 asks'; link 'asksalone' $own 'Asks 100 100 asks=alone'; link 'quick' $own 'Quick 100 100'; link 'splash' $own 'Splash 100 100 splash'
+        $runs = 'quick', 'busy', 'busymax', 'placed', 'placedbusy', 'placedmax', 'born', 'hides', 'jump', 'asks', 'asksalone', 'splash' | ForEach-Object { , @("$_.lnk", 'none') }
     }
 }
 shot "$Set-before"
