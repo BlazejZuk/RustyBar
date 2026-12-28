@@ -66,6 +66,7 @@ Windows is the only target. Linux is just where Claude compiles and tests it.
   `SetWindowPos` with SWP_NOSENDCHANGING and SWP_NOSIZE moves it at once, though the call itself comes back late, so `moveAtOnce` gives it to a spare thread (`Movers`).
   Not to a monitor with another scaling: there Windows asks the program first. Until it answers, such a window lies beside all monitors (`Aside`), and `monitorOf` says where it is going.
   Every call to Windows costs up to 0.1 ms while a program starts: nothing more than needed between a new window and its move. The log line "moved" has both times.
+  What the person moves with a bar's menu or key is let go (`launchForget`, `doorLets`), and what covers a whole monitor without a title bar is never moved (`covers`).
   A program that puts its window somewhere and shows it in one go is moved about a millisecond later; only code inside every program could do better, which we do not do.
 - Real Windows in the cloud: `.github/workflows/lab.yml` (Actions > Lab > Run workflow) gives a machine of GitHub two monitors (`test/windows/second.ps1`, also with
   150 % and 175 %), opens files and programs from a folder, the desktop and a bar (`test/windows/flash.ps1`) and tells from `examples/flash.rs` where each window

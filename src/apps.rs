@@ -877,12 +877,12 @@ pub fn moveAtOnce(h: HWND, to: HMONITOR) -> Option<Way> {
 #[derive(Clone, Copy)]
 pub struct Way { from: Sent<HMONITOR>, to: Sent<HMONITOR>, a: Sent<MONITORINFO>, b: Sent<MONITORINFO>, dpiFrom: u32, dpiTo: u32, stretched: bool }
 impl Way {
-    /// Moves it once more if it is back where this begins. Not one that fills all of that monitor: it may be a game.
+    /// Moves it once more if it is back where this begins, but not one that `covers` that monitor
     pub fn again(&self, h: HWND) -> bool {
         let (mut r, m) = (RECT::default(), self.a.0.rcMonitor);
         if unsafe { GetWindowRect(h, &mut r) }.is_err() { return false; }
         let (x, y) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
-        x >= m.left && x < m.right && y >= m.top && y < m.bottom && !sameRect(&r, &m) && goAlong(h, &r, *self)
+        x >= m.left && x < m.right && y >= m.top && y < m.bottom && !(surrounds(&r, &m) && !hasTitleBar(h)) && goAlong(h, &r, *self)
     }
 }
 fn goAlong(h: HWND, r: &RECT, w: Way) -> bool {
