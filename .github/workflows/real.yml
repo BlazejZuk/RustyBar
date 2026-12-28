@@ -3,7 +3,7 @@ name: Real Windows
 on:
   push:
     branches: [claude/approach-audit]
-    paths: ['.github/workflows/real.yml', 'test/**']
+    paths: ['.github/workflows/real.yml', 'test/*.sh']
 permissions:
   contents: read
 concurrency:
