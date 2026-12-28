@@ -152,8 +152,9 @@ fn button(h: HWND, name: &str) -> Option<(i32, i32)> { unsafe {
     }
     None
 } }
-/// The icons of the desktop, put side by side on that monitor
+/// The icons of the desktop, put side by side on that monitor, with nothing over them
 fn desktop(screen: &RECT) -> Option<HWND> { unsafe {
+    for h in tops() { if IsWindowVisible(h).as_bool() && !cloaked(h) && counts(h) && GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_MINIMIZEBOX.0 != 0 && !IsIconic(h).as_bool() { ShowWindow(h, SW_MINIMIZE); } }
     let mut view = HWND::default();
     for h in tops() { if let Ok(v) = FindWindowExW(Some(h), None, w!("SHELLDLL_DefView"), None) { view = v; } }
     let list = FindWindowExW(Some(view), None, w!("SysListView32"), None).ok()?;

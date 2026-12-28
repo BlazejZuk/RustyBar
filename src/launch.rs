@@ -3,6 +3,7 @@
 //! dependable way to ask for that, so RustyBar watches for the new window and
 //! moves it if it turns up on the wrong monitor.
 use crate::common::*;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::ops::Bound::{Excluded, Unbounded};
 use windows::core::BOOL;
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
@@ -892,8 +893,8 @@ pub fn lookQuick() {
     let open = || p.windows.iter().filter(|w| unsafe { IsWindowVisible(w.0) }.as_bool()).map(|w| key(w.0)).collect();
     lookAround(p.fronts, &|h| p.known.contains(&key(h)), &open, false);
 }
-/// Whether what is in front opens things at a click or Enter: a folder, the desktop, or another window of Explorer
-pub fn opensThings(f: HWND) -> bool { let c = className(f); isFolder(f) || c == "Progman" || c == "WorkerW" || isExplorers(&exeOf(f)) }
+/// A full screen with nothing around it
+pub fn isGame(f: HWND) -> bool { !hasTitleBar(f) && fills(f) && isAppWindow(f, false) }
 fn wasNotThere(new: HWND) {
     g_startBefore.change(|s| s.remove(&key(new)));
     g_iconBefore.change(|s| s.remove(&key(new)));
@@ -910,7 +911,7 @@ fn keyPressed(down: &mut BTreeSet<u16>) -> bool {
 }
 /// Remembers where the person did something last. A key has no place: it is meant for the window in front.
 fn acted(press: bool, f: HWND) {
-    if !hasTitleBar(f) && fills(f) && isAppWindow(f, false) && (!press || withMouse() == monitorOf(f)) { return; } // a game: what comes meanwhile comes by itself
+    if isGame(f) && (!press || withMouse() == monitorOf(f)) { return; } // a game: what comes meanwhile comes by itself
     let a = Act { at: ticks(), mon: if press || !isAppWindow(f, false) { withMouse() } else { monitorOf(f) } };
     g_acts.change(|all| {
         if all.len() >= 24 { all.remove(0); }
@@ -927,7 +928,18 @@ static g_presses: Shared<(u64, bool)> = Shared::new((0, false)); // how many the
 /// there before; open: the windows that can be seen; keys: also at those besides Enter. To ask for thirty of them takes two milliseconds while a program
 /// starts, and only few windows are due to one.
 fn lookAround(fronts: [HWND; 2], known: &dyn Fn(HWND) -> bool, open: &dyn Fn() -> BTreeSet<usize>, keys: bool) {
-    let mut look = match g_look.try_lock() { Ok(l) => l, Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(), Err(_) => return };
+    // The other thread may be looking just now, and what it sees counts here as well. A call to Windows below can also lead here again.
+    static by: AtomicU32 = AtomicU32::new(0);
+    let (me, since) = (unsafe { GetCurrentThreadId() }, std::time::Instant::now());
+    let mut look = loop {
+        match g_look.try_lock() {
+            Ok(l) => break l,
+            Err(std::sync::TryLockError::Poisoned(e)) => break e.into_inner(),
+            Err(_) if by.load(Relaxed) == me || since.elapsed().as_millis() >= 20 => return,
+            Err(_) => std::thread::yield_now(),
+        }
+    };
+    by.store(me, Relaxed);
     // The lowest bit: pressed and let go again since the last look.
     let (left, right) = unsafe { (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16, GetAsyncKeyState(VK_RBUTTON.0 as i32) as u16) };
     let down = (left | right) & 0x8000 != 0;

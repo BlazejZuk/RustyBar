@@ -17,10 +17,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetLastInput
 struct Guest { home: Home, until: u64, shown: u64, moves: u32, unseen: bool, thread: u32, asked: Option<Instant> }
 static g_guests: G<BTreeMap<usize, Guest>> = G::new(BTreeMap::new());
 static g_ears: G<BTreeMap<u32, HWINEVENTHOOK>> = G::new(BTreeMap::new()); // threads of whose windows we hear when they move: all windows together would be far too many
-static g_opens: G<bool> = G::new(false); // what is in front opens things
+static g_game: G<bool> = G::new(false); // a full screen is in front: what comes meanwhile is not due to a click, and it needs all the time there is
 static g_said: std::sync::Mutex<BTreeMap<usize, Sent<Home>>> = std::sync::Mutex::new(BTreeMap::new()); // where they go, for the bars
 
-const kLook: (u32, u32) = (10, 60); // ms between two looks at the mouse and at Enter while something is in front that opens things, and when nobody did anything for three seconds: a key is down for 60 or more
+// ms between two looks at the mouse and at Enter: while the person does something, for a minute afterwards, and later. A key or button is down for 60 or more,
+// and the bars alone would miss some of them: they look less often and can be busy.
+const kLook: [u32; 3] = [10, 60, 250];
 const kHidden: u64 = 5000; // that long it may take a program to show a window after it was made
 fn ticks() -> u64 { unsafe { GetTickCount64() } }
 fn held(k: VIRTUAL_KEY) -> bool { unsafe { GetAsyncKeyState(k.0 as i32) as u16 & 0x8000 != 0 } }
@@ -137,20 +139,22 @@ fn listen(h: HWND, thread: u32) {
 }
 unsafe extern "system" fn onEvent(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
     if obj != OBJID_WINDOW.0 || child != CHILDID_SELF as i32 || h.0.is_null() { return; }
-    if ev == EVENT_SYSTEM_FOREGROUND { g_opens.set(opensThings(h)); }
+    if ev == EVENT_SYSTEM_FOREGROUND { g_game.set(isGame(h)); }
     if ev == EVENT_SYSTEM_MOVESIZESTART || ev == EVENT_OBJECT_DESTROY { leave(h); return; } // the person drags it
     look(h, ev == EVENT_OBJECT_LOCATIONCHANGE, Instant::now());
 }
 fn lookPause() -> u32 {
+    if g_game.v() { return INFINITE; }
     let mut l = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
-    if unsafe { GetLastInputInfo(&mut l) }.as_bool() && (ticks() as u32).wrapping_sub(l.dwTime) > 3000 { kLook.1 } else { kLook.0 }
+    let quiet = if unsafe { GetLastInputInfo(&mut l) }.as_bool() { (ticks() as u32).wrapping_sub(l.dwTime) } else { 0 };
+    kLook[(quiet > 3000) as usize + (quiet > 60000) as usize]
 }
 fn tidy() {
     let now = ticks();
     let old: Vec<usize> = g_guests.get().iter().filter(|(&k, g)| now > g.until || !unsafe { IsWindow(Some(windowOf(k))) }.as_bool()).map(|(&k, _)| k).collect();
     for k in old { leave(windowOf(k)); }
     asideLook(false);
-    g_opens.set(opensThings(unsafe { GetForegroundWindow() })); // not every change comes with an event
+    g_game.set(isGame(unsafe { GetForegroundWindow() })); // not every change comes with an event
 }
 /// Runs until the program ends
 pub fn doorOpen() {
@@ -171,7 +175,7 @@ pub fn doorOpen() {
                 DispatchMessageW(&m);
             }
             let often = watch() && !clock.0.is_null() && SetWaitableTimer(clock, &-5000, 0, None, None, false).is_ok(); // half a millisecond
-            let wait = if g_opens.v() { lookPause() } else { INFINITE };
+            let wait = lookPause();
             if wait != INFINITE && looked.elapsed() >= Duration::from_millis(wait as u64) { looked = Instant::now(); lookQuick(); }
             MsgWaitForMultipleObjects(if often { Some(std::slice::from_ref(&clock)) } else { None }, false, wait, QS_ALLINPUT);
         }
