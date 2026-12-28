@@ -373,7 +373,7 @@ fn main() { unsafe {
         }
         "twins" => twins(&s, &arg(2), &arg(3), &arg(4), arg(6).parse().unwrap_or(6000), &arg(7), &arg(8), &arg(9)),
         "ids" => for h in windowsOf(&arg(2)) { // TEMPORARY
-            let p: windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore = SHGetPropertyStoreForWindow(h).unwrap();
+            let p: windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore = windows::Win32::UI::Shell::PropertiesSystem::SHGetPropertyStoreForWindow(h).unwrap();
             let v = p.GetValue(&windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID).unwrap();
             println!("ID {} of {}", v, title(h));
         },
