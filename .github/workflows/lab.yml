@@ -1,6 +1,8 @@
 # Tries things on real Windows with two monitors, which Wine cannot show.
 name: Lab
 on:
+  push:
+    branches: [claude/project-thread-7598st]
   workflow_dispatch: # by hand: Actions > Lab > Run workflow
 permissions:
   contents: read
@@ -37,16 +39,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, windows-11-arm]
-        set: [own, apps, bar, desktop]
-        screens: [""]
+        os: [windows-2025]
+        set: [twins]
+        app: [firefox, chrome, edge, code]
+        with: ["", "-Bar ./lab/RustyBar.exe"]
         include:
-          - { os: windows-2025, set: own, screens: "-W 3840 -H 2160 -Scales 150,175" }
-          - { os: windows-2025, set: code, screens: "-W 3840 -H 2160 -Scales 150,175" }
-          - { os: windows-2025, set: files, screens: "-W 3840 -H 2160 -Scales 150,175" }
-          - { os: windows-11-arm, set: files, screens: "-W 3840 -H 2160 -Scales 150,175" }
-          - { os: windows-2025, set: desktop, screens: "-W 3840 -H 2160 -Scales 150,175" }
-          - { os: windows-2025, set: bar, screens: "-W 3840 -H 2160 -Scales 150,175", rules: "other=2" }
+          - { os: windows-11-arm, set: twins, app: notepad, with: "" }
+          - { os: windows-11-arm, set: twins, app: firefox, with: "" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -65,10 +64,10 @@ jobs:
         run: ./lab/examples/quick.exe --test-threads=1
       - name: Flash
         shell: powershell
-        run: ./test/windows/flash.ps1 -Set ${{ matrix.set }} -Bar ./lab/RustyBar.exe -Tools ./lab/examples ${{ matrix.rules && format('-Rules {0}', matrix.rules) }}
+        run: ./test/windows/flash.ps1 -Set ${{ matrix.set }} -App ${{ matrix.app }} ${{ matrix.with }} -Tools ./lab/examples ${{ matrix.rules && format('-Rules {0}', matrix.rules) }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
-          name: pictures-${{ matrix.os }}-${{ matrix.set }}${{ matrix.screens && '-scaled' }}
+          name: pictures-${{ matrix.os }}-${{ matrix.app }}${{ matrix.with && '-bar' }}
           path: ${{ runner.temp }}/shots
           retention-days: 3
