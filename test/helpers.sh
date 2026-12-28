@@ -2,6 +2,7 @@
 mkdir -p $PFX/drive_c/users/root/AppData/Roaming/RustyBar; CFG=$PFX/drive_c/users/root/AppData/Roaming/RustyBar; B='C:\t\'
 quit() { local i; for i in 1 2 3; do w taskkill /f /im RustyBar.exe | grep -q terminated || break; done; }   # Wine ends only one at a time
 for f in monitors last; do : > "$CFG/$f.txt"; done; echo other=6 > "$CFG/rules.txt"   # another test can have left some; and what a test starts by itself opens where it likes
+env DISPLAY=$DISPLAY xdotool keyup Escape   # a window that closes as the key goes down can leave it down on the fake display, and it then closes every question of the next test
 w wineboot -k; pass=0; fail=0; p list >/dev/null; sleep 1.5   # Wine remembers the monitors of the last display at first
 check() { if [ "$2" = "$3" ]; then echo "ok    $1"; pass=$((pass+1)); else echo "FAIL  $1: got '$2', expected '$3'"; fail=$((fail+1)); fi; }
 on() { p list | grep -a "TestApp|$1|" | sed 's/.*mon@//' | tr -d '\r' | tr '\n' ' ' | sed 's/ $//'; }
