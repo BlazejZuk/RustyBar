@@ -37,7 +37,6 @@ fn say(h: HWND, home: Option<Home>) {
 
 /// Something happened to a window: it was made, shown, brought to the front
 fn look(h: HWND, moved: bool, since: Instant) {
-    lap(""); // DEBUG
     let k = key(h);
     let known = g_guests.get().get(&k).copied();
     if let Some(g) = known { keep(h, g, since); return; }
@@ -45,12 +44,9 @@ fn look(h: HWND, moved: bool, since: Instant) {
     unsafe { if GetAncestor(h, GA_PARENT) != GetDesktopWindow() || IsIconic(h).as_bool() { return; } }
     let seen = isSeen(h);
     if !momentLast().is_some_and(|s| s.isNew(h)) { return; }
-    lap("new"); // DEBUG
     let app = wouldBeAppWindow(h, false);
-    lap("app"); // DEBUG
     if !app && !isDialog(h) && !isSplash(h) { return; }
     if app && !hasTitleBar(h) && (seen || !mayGrowUp(h)) && (!seen || fills(h)) { return; }
-    lap("kind"); // DEBUG
     let who = Who::of(h);
     let thread = unsafe { GetWindowThreadProcessId(h, None) };
     let mut last = HMONITOR::default();
@@ -58,23 +54,18 @@ fn look(h: HWND, moved: bool, since: Instant) {
     for look in 0..3 {
         if look > 0 { lookFor(look == 2); }
         wasNotThere(h);
-        lap("look"); // DEBUG
         let Some(s) = momentLast().map(|s| s.fresher(h)) else { return };
         if !s.isNew(h) { break; } // the bars were faster
         let home = s.home(&who);
-        lap("home"); // DEBUG
         if !home.mon.0.is_null() && home.mon != last {
             last = home.mon;
             say(h, Some(home));
             let g = Guest { home, until: ticks() + kHidden, shown: 0, moves: 0, unseen: false, thread, asked: None };
             g_guests.get().insert(k, g);
             keep(h, g, since);
-            lap("keep"); // DEBUG
         }
-        { let (t, w, m) = (s.tell(h), home.why, home.mon.0 as usize); let c = className(h).to_string(); logLater(move || format!("{t} | {c} -> {m:x} {w}")); } // DEBUG
         if look == 1 && !s.byKey(&home) { break; }
     }
-    { let l = g_laps.lock().unwrap().1.clone(); logLater(move || format!("LAPS{l}")); } // DEBUG
     if last.0.is_null() { return; }
     listen(h, thread);
     let g = g_guests.get().get(&k).copied();

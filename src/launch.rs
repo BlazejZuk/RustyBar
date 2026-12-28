@@ -617,11 +617,6 @@ impl Moment {
     /// Whether another key than Enter can be the reason that this window came
     pub fn byKey(&self, home: &Home) -> bool { self.rules.other == 0 && (home.mon.0.is_null() || home.why == "opened by itself") }
     pub fn insists(&self) -> i32 { self.rules.insist }
-    pub fn tell(&self, h: HWND) -> String { // DEBUG
-        let (n, i, pid) = (ticks(), self.asked.icon, pidOf(h));
-        let o = ownerOf(h);
-        format!("DEBUG owner {:?} mine {} app {} known {} mon {:?} other {} pid {pid} born -{} icon mon {:?} from -{} to {} pid {} until {} folder {:?} | acts {:?} | fronts {:?} | start {:?} until {} | pulling {}", o.0, o == h, isAppWindow(o, false), self.known.contains(&key(o)), monitorOf(o).0, self.rules.other, n as i64 - startOf(pid) as i64, i.mon.0, n as i64 - i.from as i64, i.to as i64 - n as i64, i.pid, i.until as i64 - n as i64, i.folder.0, self.asked.acts.iter().rev().take(4).map(|a| (n - a.at, a.mon.0)).collect::<Vec<_>>(), self.fronts.map(|f| className(f).to_string()), self.asked.start.0, self.asked.startUntil as i64 - n as i64, self.pulling())
-    }
     /// With what has happened since: the bars can be busy
     pub fn fresher(&self, new: HWND) -> Moment {
         let mut p = Moment { asked: askedNow(), ..self.clone() };
@@ -635,7 +630,6 @@ impl Moment {
     fn fromIcon(&self, h: HWND) -> bool {
         let (now, i) = (ticks(), self.asked.icon);
         if i.mon.0.is_null() || now > i.from + 60000 { return false; }
-        lap("before icon"); // DEBUG
         let pid = pidOf(h);
         if i.pid != 0 && (pid == i.pid || startedBy(pid, i.pid)) { return now < i.until; }
         let born = startOf(pid);
@@ -880,8 +874,6 @@ fn lookAgain(new: HWND) {
     wasNotThere(new);
 }
 /// The same for the thread at the door
-pub static g_laps: std::sync::Mutex<(Option<std::time::Instant>, String)> = std::sync::Mutex::new((None, String::new())); // DEBUG
-pub fn lap(n: &str) { let mut l = g_laps.lock().unwrap(); let t = std::time::Instant::now(); if n.is_empty() { *l = (Some(t), String::new()); return; } if let Some(o) = l.0 { let d = (t - o).as_micros(); if d >= 20 { l.1 += &format!(" {n} {d}"); } l.0 = Some(std::time::Instant::now()); } } // DEBUG
 /// The door looks, with what the bars know
 pub fn lookFor(keys: bool) {
     let Some(p) = momentLast() else { return };
@@ -956,16 +948,12 @@ fn lookAround(fronts: [HWND; 2], known: &dyn Fn(HWND) -> bool, open: &dyn Fn() -
     // What a key has opened can be in front already.
     let fg = unsafe { GetForegroundWindow() };
     let front = [fg, fronts[0], fronts[1]].into_iter().find(|&f| known(f)).unwrap_or(fg);
-    lap("front"); // DEBUG
-    let kp = keys && keyPressed(&mut look.down); lap("keys"); // DEBUG
-    if kp || press || enter { acted(press, front); }
-    lap("acted"); // DEBUG
+    if (keys && keyPressed(&mut look.down)) || press || enter { acted(press, front); }
     if enter && isFolder(front) { iconUsed(monitorOf(front), front, open); }
     if keys && [VK_MENU, VK_LWIN, VK_RWIN].into_iter().any(held) { iconLeft(); g_fromDesktop.set(false); } // to another window by keyboard
     if down || press || (keys && [VK_MENU, VK_LWIN, VK_RWIN, VK_CONTROL, VK_SHIFT, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2].into_iter().any(held)) { g_hand.set(ticks()); }
     if press || down || (keys && (held(VK_LWIN) || held(VK_RWIN))) { g_pressed.set(ticks()); }
     if g_startMon.v().0.is_null() { g_fromDesktop.set(false); }
-    lap("held"); // DEBUG
     if !press { return; }
     let mut p = POINT::default();
     let mut h;
