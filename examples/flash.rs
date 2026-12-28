@@ -145,7 +145,7 @@ fn uncovered(x: i32, y: i32) { unsafe { for _ in 0..5 {
 } } }
 fn doubleClick(x: i32, y: i32) { unsafe { SetCursorPos(x, y); Sleep(120); mouse(MOUSEEVENTF_LEFTDOWN); Sleep(40); mouse(MOUSEEVENTF_LEFTUP); Sleep(90); mouse(MOUSEEVENTF_LEFTDOWN); Sleep(70); mouse(MOUSEEVENTF_LEFTUP); } }
 fn click(x: i32, y: i32) { unsafe { SetCursorPos(x, y); Sleep(500); mouse(MOUSEEVENTF_LEFTDOWN); Sleep(60); mouse(MOUSEEVENTF_LEFTUP); } }
-fn front(h: HWND) { unsafe { for _ in 0..10 { let mut i = INPUT { r#type: INPUT_MOUSE, ..Default::default() }; i.Anonymous.mi.dwFlags = MOUSEEVENTF_MOVE; send(&[i]); SetForegroundWindow(h); for _ in 0..8 { Sleep(40); if GetForegroundWindow() == h { return; } } println!("      Alt for {} {}, in front {} {}", program(h), class(h), program(GetForegroundWindow()), class(GetForegroundWindow())); press(VK_MENU); } } } // Alt opens the menu of a window that comes to the front late
+fn front(h: HWND) { unsafe { for _ in 0..10 { let mut i = INPUT { r#type: INPUT_MOUSE, ..Default::default() }; i.Anonymous.mi.dwFlags = MOUSEEVENTF_MOVE; send(&[i]); SetForegroundWindow(h); for _ in 0..8 { Sleep(40); if GetForegroundWindow() == h { return; } } press(VK_MENU); } } } // Alt opens the menu of a window that comes to the front late
 /// A folder window with that file selected, in the middle of the monitor
 fn folder(file: &str, screen: &RECT) -> Option<HWND> { unsafe {
     let old = tops();
@@ -166,7 +166,7 @@ fn place(h: HWND, name: &str) -> Option<(i32, i32)> { unsafe { // where that fil
         let e = a.ElementFromHandle(h).ok()?;
         for n in [name, name.rsplit_once('.').map_or(name, |x| x.0)] {
             let c = a.CreateAndCondition(&a.CreatePropertyCondition(UIA_NamePropertyId, &VARIANT::from(BSTR::from(n))).ok()?, &a.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_ListItemControlTypeId.0)).ok()?).ok()?;
-            if let Ok(i) = e.FindFirst(TreeScope_Descendants, &c) { if let Ok(r) = i.CurrentBoundingRectangle() { if r.right > r.left { return Some((r.left + (r.right - r.left).min(120) / 2, (r.top + r.bottom) / 2)); } } }
+            if let Ok(i) = e.FindFirst(TreeScope_Descendants, &c) { if let Ok(r) = i.CurrentBoundingRectangle() { if r.right > r.left { i.SetFocus(); return Some((r.left + (r.right - r.left).min(120) / 2, (r.top + r.bottom) / 2)); } } }
         }
         Sleep(200);
     }
@@ -246,7 +246,7 @@ fn twins(s: &[RECT], app: &str, file: &str, how: &str, ms: u32, word: &str, name
         else if how == "link" { // a window of another program, which has the app open something when it is clicked
             let h = tops().into_iter().find(|&h| title(h) == "Other"); if let Some(h) = h { SetWindowPos(h, None, s[1].left + 80, s[1].top + 200, 600, 400, SWP_NOZORDER); front(two[0]); front(h); } Sleep(500); h }
         else if how == "bar" { front(two[0]); tops().into_iter().find(|&h| class(h) == "RustyBar.Bar" && on(&rect(h), s) == 1) }
-        else { let f = folder(file, &s[1]); if state != "still" { front(two[0]); Sleep(700); } f };
+        else { let f = folder(file, &s[1]); front(two[0]); Sleep(700); f };
     let Some(f) = from else { println!("{name}: nothing to open it from"); return };
     if how == "click" || how == "enter" { front(f); Sleep(500); }
     let short = file.rsplit('\\').next().unwrap();
@@ -279,7 +279,6 @@ fn twins(s: &[RECT], app: &str, file: &str, how: &str, ms: u32, word: &str, name
         "link" => { click(x, y); shell(file); }
         _ => doubleClick(x, y),
     } } else { press(VK_RETURN); }
-    if state == "again" { Sleep(2500); println!("      again"); press(VK_RETURN); }
     Sleep(ms); stop.store(true, SeqCst); t.join();
     let is = two.map(|h| (rect(h), on(&rect(h), s), IsIconic(h).as_bool()));
     let has = two.map(|h| title(h).contains(word));
@@ -292,83 +291,6 @@ fn twins(s: &[RECT], app: &str, file: &str, how: &str, ms: u32, word: &str, name
     if how == "click" || how == "enter" { PostMessageW(Some(f), WM_CLOSE, WPARAM(0), LPARAM(0)); Sleep(500); }
     for h in windowsOf(app) { if !two.contains(&h) { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)); } }
     Sleep(500);
-} }
-
-fn info(h: HWND) -> String { unsafe {
-    let t = GetWindowThreadProcessId(h, None);
-    let mut g = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
-    GetGUIThreadInfo(t, &mut g);
-    let name = |w: HWND| if w.0.is_null() { "none".to_string() } else { format!("{}{}", class(w), if w == h { " itself" } else { "" }) };
-    format!("in front {}, flags {:x}, active {}, focus {}, dpi {}", if GetForegroundWindow() == h { "yes".into() } else { class(GetForegroundWindow()) }, g.flags.0, name(g.hwndActive), name(g.hwndFocus), GetDpiForWindow(h))
-} }
-fn chosen(h: HWND, name: &str) -> String { unsafe {
-    let Ok(a) = CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER) else { return String::new() };
-    let focused = a.GetFocusedElement().map(|e| format!("{} of type {}", e.CurrentName().unwrap_or_default(), e.CurrentControlType().unwrap_or_default().0 - 50000)).unwrap_or("nothing".into());
-    let is = |p: UIA_PROPERTY_ID| -> String {
-        let f = || -> windows::core::Result<bool> { let e = a.ElementFromHandle(h)?; let c = a.CreateAndCondition(&a.CreatePropertyCondition(UIA_NamePropertyId, &VARIANT::from(BSTR::from(name)))?, &a.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_ListItemControlTypeId.0))?)?; bool::try_from(&e.FindFirst(TreeScope_Descendants, &c)?.GetCurrentPropertyValue(p)?) };
-        f().map_or("?".into(), |v| v.to_string())
-    };
-    format!("focus on \"{focused}\", {name} selected {}, has focus {}", is(UIA_SelectionItemIsSelectedPropertyId), is(UIA_HasKeyboardFocusPropertyId))
-} }
-fn child(h: HWND, name: &str) -> Option<HWND> { unsafe {
-    let mut c = FindWindowExW(Some(h), None, None, None);
-    while let Ok(x) = c { if class(x) == name { return Some(x); } if let Some(y) = child(x, name) { return Some(y); } c = FindWindowExW(Some(h), Some(x), None, None); }
-    None
-} }
-/// Whether a folder window still hears the keys after it was moved in several ways
-fn keys(s: &[RECT], mode: i32, file: &str, how: &str) { unsafe {
-    let old: Vec<isize> = tops().iter().map(|h| h.0 as isize).collect();
-    let (o, m0, m1) = (old.clone(), s[0], s[1]);
-    let t = std::thread::spawn(move || {
-        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
-        let jump = |h: HWND, x: i32, y: i32| { SetWindowPos(h, None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING); };
-        let nap = || std::thread::sleep(std::time::Duration::from_micros(200));
-        let from = now(); let mut said = vec![];
-        loop {
-            let mut h = HWND::default(); let mut new = None;
-            while let Ok(n) = FindWindowExW(None, Some(h), w!("CabinetWClass"), None) { h = n; if !o.contains(&(h.0 as isize)) { new = Some(h); break; } }
-            if let Some(h) = new {
-                let made = now();
-                let until = |what: &dyn Fn() -> bool| { while !what() && now() - made < 5_000_000 { nap(); } (now() - made) / 1000 };
-                let there = (m1.left + 200, m1.top + 200);
-                let side = (m0.left + 200, m0.bottom.max(m1.bottom) + 64);
-                if (2..10).contains(&mode) && mode != 4 { jump(h, side.0, side.1); }
-                let shown = || IsWindowVisible(h).as_bool() && !cloaked(h);
-                match mode {
-                    1 | 2 => jump(h, there.0, there.1),
-                    3 | 4 => { said.push(format!("shown {} ms", until(&shown))); jump(h, there.0, there.1); }
-                    5 => { said.push(format!("tab {} ms", until(&|| child(h, "ShellTabWindowClass").is_some()))); jump(h, there.0, there.1); }
-                    6 => { said.push(format!("view {} ms", until(&|| child(h, "SHELLDLL_DefView").is_some()))); jump(h, there.0, there.1); }
-                    7 => { said.push(format!("list {} ms", until(&|| child(h, "SHELLDLL_DefView").is_some_and(|v| child(v, "DirectUIHWND").is_some())))); jump(h, there.0, there.1); }
-                    8 => { said.push(format!("answers {} ms", { let mut r = 0; SendMessageTimeoutW(h, WM_NULL, WPARAM(0), LPARAM(0), SMTO_BLOCK, 5000, Some(&mut r)); (now() - made) / 1000 })); jump(h, there.0, there.1); }
-                    _ => {}
-                }
-                said.push(format!("moved {} ms", (now() - made) / 1000));
-                said.push(format!("shown {} ms at {:?}", until(&shown), { let r = rect(h); (r.left, r.top, r.right, r.bottom) }));
-                return Some((h.0 as isize, said));
-            }
-            if now() - from > 8_000_000 { return None; }
-            nap();
-        }
-    });
-    let args = if how == "plain" { HSTRING::from(format!("/n,\"{}\"", file.rsplit_once('\\').unwrap().0)) } else { HSTRING::from(format!("/n,/select,\"{file}\"")) };
-    ShellExecuteW(None, w!("open"), w!("explorer.exe"), &args, PCWSTR::null(), SW_SHOWNORMAL);
-    let Some((h, said)) = t.join().unwrap() else { println!("KEYS {mode}: no folder"); return };
-    let h = HWND(h as _);
-    Sleep(2500);
-    println!("KEYS {mode} {how}: {said:?}, now on {}{}; {}", on(&rect(h), s), if IsZoomed(h).as_bool() { ", maximized" } else { "" }, info(h));
-    let say = |what: &str| println!("     {what}: {}", chosen(h, "quick"));
-    let enter = |what: &str| { let old = tops(); press(VK_RETURN); Sleep(1500); let new: Vec<HWND> = tops().into_iter().filter(|x| !old.contains(x) && program(*x) == "testapp.exe" && IsWindowVisible(*x).as_bool()).collect(); println!("     {what}: {}", if new.is_empty() { "NOTHING" } else { "opened" }); let any = !new.is_empty(); for n in &new { PostMessageW(Some(*n), WM_CLOSE, WPARAM(0), LPARAM(0)); } Sleep(500); front(h); any };
-    say("at first");
-    if !enter("Enter") {
-        press(VK_END); Sleep(300); say("after End");
-        press(VK_HOME); Sleep(300); say("after Home");
-        for k in [VK_Q, VK_U, VK_I] { press(k); } Sleep(1200); say("after typing its name"); enter("Enter then");
-        press(VK_TAB); Sleep(300); say("after Tab");
-    }
-    if how == "max" && !IsZoomed(h).as_bool() { ShowWindow(h, SW_MAXIMIZE); Sleep(800); }
-    if how == "last" { ShowWindow(h, SW_RESTORE); Sleep(800); }
-    PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)); Sleep(800);
 } }
 
 fn main() { unsafe {
@@ -456,7 +378,6 @@ fn main() { unsafe {
             let v = p.GetValue(&windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID).unwrap();
             println!("ID {} of {}", v, title(h));
         },
-        "keys" => keys(&s, arg(2).parse().unwrap(), &arg(3), &arg(4)),
         _ => println!("flash open|teach|twins, see its first lines"),
     }
 } }

@@ -97,16 +97,12 @@ if ($Bar) {
 }
 if ($Set -eq 'twins') {
     $i = 0; $name = "$(Split-Path -Leaf $exe)".ToLower()
-    foreach ($r in 'click', 'enter', 'enter still', 'enter again', 'enter max', 'desktop', 'enter') {
+    foreach ($r in 'click', 'enter', 'desktop', 'desktop min', 'click max', 'enter min', 'desktop', 'bar', 'link', 'link min') {
         $i++; $how, $state = -split $r; & $flash twins $name $(if ($how -eq 'bar') { 'Paper' } elseif ($how -eq 'desktop') { "$desk\f$i.lnk" } else { "C:\lab\f$i.lnk" }) $how 1 5000 "p$i-" "$App $r" "$state"; if ($i -lt 5) { shot "twins-$App-$i" }
     }
 }
 if ($App -eq 'firefox') { Start-Process $exe '-private-window C:\lab\one.txt'; Start-Sleep 6; & $flash ids firefox.exe }
 if ($App -eq 'chrome') { Start-Process $exe "$with --incognito C:\lab\one.txt"; Start-Sleep 6; & $flash ids chrome.exe }
-if ($Set -eq 'keys') { link 'quick' $own 'Quick 100 100'; Start-Sleep 11
-    if ($App -eq 'chrome') { foreach ($m in 0, 0, 4, 1, 3, 1, 3) { & $flash keys $m C:\lab\quick.lnk plain }
-        foreach ($m in 0, 0, 1, 2, 3, 4) { & $flash keys $m C:\lab\quick.lnk max }; & $flash keys 0 C:\lab\quick.lnk last }
-    else { foreach ($i in 1, 2) { foreach ($m in 0..8) { & $flash keys $m C:\lab\quick.lnk select } } } }
 foreach ($a in $runs) {
     $n = "$($a[0]) $($a[1])"
     if ($a[1] -ne 'none') { & $flash teach "C:\lab\$($a[0])" 0 $a[1] $n 5000 }
