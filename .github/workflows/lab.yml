@@ -17,7 +17,7 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install --no-self-update
-      - run: cargo build --release --bin RustyBar --example flash --example testapp --example probe
+      - run: cargo build --release --bin RustyBar --example flash --example testapp --example probe --example faces
       - shell: bash
         run: |
           cargo test --release --test quick --no-run
@@ -28,6 +28,7 @@ jobs:
           path: |
             target/release/RustyBar.exe
             target/release/examples/flash.exe
+            target/release/examples/faces.exe
             target/release/examples/quick.exe
             target/release/examples/testapp.exe
             target/release/examples/probe.exe
@@ -41,6 +42,8 @@ jobs:
         set: [own, apps, bar, desktop]
         screens: [""]
         include:
+          - { os: windows-2025, set: faces, screens: "-W 3840 -H 2160 -Scales 150,175" }
+          - { os: windows-11-arm, set: faces, screens: "" }
           - { os: windows-2025, set: own, screens: "-W 3840 -H 2160 -Scales 150,175" }
           - { os: windows-2025, set: code, screens: "-W 3840 -H 2160 -Scales 150,175" }
           - { os: windows-2025, set: files, screens: "-W 3840 -H 2160 -Scales 150,175" }
@@ -63,7 +66,12 @@ jobs:
         if: matrix.set == 'desktop' || matrix.set == 'code'
         continue-on-error: true
         run: ./lab/examples/quick.exe --test-threads=1
+      - name: Pictures of the buttons
+        if: matrix.set == 'faces'
+        shell: powershell
+        run: ./test/windows/faces.ps1 -Bar ./lab/RustyBar.exe -Tools ./lab/examples
       - name: Flash
+        if: matrix.set != 'faces'
         shell: powershell
         run: ./test/windows/flash.ps1 -Set ${{ matrix.set }} -Bar ./lab/RustyBar.exe -Tools ./lab/examples ${{ matrix.rules && format('-Rules {0}', matrix.rules) }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

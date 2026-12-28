@@ -54,6 +54,9 @@ pub struct Win {
     pub iconIs: usize,      // the icon of the window that it was made from, 0 for one from elsewhere
     pub iconOld: bool,      // the window may have another one by now
     pub iconAt: u64,        // when it was last looked at
+    pub iconLike: bool,     // it shows the same as that of the program
+    pub iconKept: bool,     // it stays, whatever the window does
+    pub since: u64,         // when the window was first seen
     pub flash: bool,
     pub used: u64,          // when it was last in front
     pub moved: u64,         // when RustyBar or the mouse moved it last

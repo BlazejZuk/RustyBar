@@ -1,6 +1,7 @@
-// A stand-in app for tests. testapp <title> <x> <y> [delay=ms] [jump=ms] [single] [max] [cls=Name] [w=..] [h=..] [blankicon] [goneicon] [cover] [lazy=ms] [late=ms] [stays] [hold=path] [dialog] [owned] [keeps] [hides=ms] [grows] [deaf=ms] [placed] [born] [asks[=alone|=tools]] [splash]
+// A stand-in app for tests. testapp <title> <x> <y> [delay=ms] [jump=ms] [single] [max] [cls=Name] [w=..] [h=..] [blankicon] [goneicon] [cover] [lazy=ms] [late=ms] [stays] [hold=path] [dialog] [owned] [keeps] [hides=ms] [grows] [deaf=ms] [placed] [born] [asks[=alone|=tools]] [splash] [dyes=FF0000,ms,00FF00..] [quietly]
 //   deaf: listens to nobody for that long before and after it shows its window, as programs do that load a lot; placed: takes its old place and shows
 //   itself in one call; born: can be seen as soon as it is made; asks: opens a message a moment later, alone: one that belongs to no window, tools: a window of its own instead; splash: a picture first; front: in front of all others
+//   dyes: the picture of its window has that colour, and after so many milliseconds the next one; its title changes with it, unless quietly
 //   hides: its window is there for that long before it is shown, and says in its title on which monitor it was then
 //   grows: with hides, without a title bar; before it is shown it covers the monitor that starts at x,y, as a slide show does
 //   keeps: closing only hides its window, as apps do that stay loaded; "single" shows it again
@@ -63,6 +64,15 @@ fn dragFile() {
 static heard: G<WString> = G::new(WString::new());
 fn has(h: HWND, n: &str) -> bool { unsafe { !GetPropW(h, &w(n).h()).0.is_null() } }
 fn addTray(h: HWND) { trayMsg(h, NIM_ADD, "Tray tip", 0); trayMsg(h, NIM_SETVERSION, "", 4); }
+static dyes: G<Vec<(u32, u32)>> = G::new(vec![]); // when, and which colour
+static quietly: G<bool> = G::new(false);
+unsafe fn dye(h: HWND) {
+    if dyes.get().is_empty() { return; }
+    let c = dyes.get().remove(0).1 | 0xFF000000;
+    if let Ok(ic) = CreateIcon(None, 32, 32, 1, 32, [0u8; 128].as_ptr(), vec![c; 1024].as_ptr() as *const u8) { SendMessageW(h, WM_SETICON, Some(WPARAM(ICON_BIG as usize)), Some(LPARAM(ic.0 as isize))); }
+    if !quietly.v() && IsWindowVisible(h).as_bool() { let mut t = [0u16; 100]; GetWindowTextW(h, &mut t); SetWindowTextW(h, &(WString::upTo0(&t) + "+").h()); }
+    if let Some(n) = dyes.get().first() { SetTimer(Some(h), 4, n.0, None); }
+}
 unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, l: LPARAM) -> LRESULT {
     static created: L<u32> = L::new(|| unsafe { RegisterWindowMessageW(&w("TaskbarCreated").h()) });
     if m == *created.get() && has(h, "tray") { addTray(h); }
@@ -79,6 +89,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, l: LPARAM) -> LRESUL
     if m == WM_SIZE && wp.0 == SIZE_RESTORED as usize && late.v() > 0 && has(h, "was") { SetTimer(Some(h), 2, late.v() as u32, None); late.set(0); }
     if m == WM_SIZE && wp.0 == SIZE_MAXIMIZED as usize { SetPropW(h, &w("was").h(), Some(HANDLE(1 as _))); }
     if m == WM_CLOSE && has(h, "keeps") { ShowWindow(h, SW_HIDE); return LRESULT(0); }
+    if m == WM_TIMER && wp.0 == 4 { KillTimer(Some(h), 4); dye(h); return LRESULT(0); }
     if m == WM_TIMER && wp.0 == 2 { KillTimer(Some(h), 2); ShowWindow(h, SW_RESTORE); return LRESULT(0); }
     if m == WM_TIMER && wp.0 == 3 { KillTimer(Some(h), 3); let alone = GetPropW(h, &w("asks").h()).0 as usize == 2;
         if GetPropW(h, &w("asks").h()).0 as usize == 3 { CreateWindowExW(WINDOW_EX_STYLE(0), &w("TestApp").h(), &w("Tools").h(), WS_OVERLAPPEDWINDOW | WS_VISIBLE, 300, 300, 400, 200, Some(h), None, None, None).ok(); return LRESULT(0); }
@@ -106,6 +117,8 @@ unsafe fn wWinMain() -> i32 {
         if *a == "asks=alone" { asks = 2; }
         if *a == "asks=tools" { asks = 3; }
         if *a == "splash" { splash = true; }
+        if *a == "quietly" { quietly.set(true); }
+        if a.isAt(0, 5, "dyes=") { let t = a[5..].iter().map(|&c| c as u8 as char).collect::<String>(); let mut at = 0; for x in t.split(',') { if x.len() == 6 { dyes.get().push((at, u32::from_str_radix(x, 16).unwrap_or(0))); } else { at = x.parse().unwrap_or(0); } } }
         if *a == "front" { inFront = true; }
         if *a == "owned" { owned = true; }
         if *a == "grows" { grows = true; }
@@ -145,6 +158,7 @@ unsafe fn wWinMain() -> i32 {
     }
     let owner = if owned { CreateWindowExW(WINDOW_EX_STYLE(0), &cls.h(), &w("Hidden").h(), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst), None).ok() } else { None };
     let h = CreateWindowExW(if inFront { WS_EX_TOPMOST } else if cover { WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE } else if bar { WS_EX_TOOLWINDOW } else { WINDOW_EX_STYLE(0) }, &cls.h(), &title.h(), if bar || cover || grows || wide >= 1000 { WS_POPUP } else if dialog { WS_CAPTION | WS_SYSMENU } else { WS_OVERLAPPEDWINDOW } | if born { WS_VISIBLE } else { WINDOW_STYLE(0) }, X.v(), Y.v(), wide, ht, owner, None, Some(inst), None).unwrap_or_default();
+    dye(h);
     let one = Some(HANDLE(1 as _));
     for i in 4..argc { if argv[i] == "blankicon" || argv[i] == "goneicon" {   // an icon with nothing in it, as some web apps of browsers have; one that is destroyed again
         let (hide, show) = ([0xFFu8; 128], [0u8; 128]);

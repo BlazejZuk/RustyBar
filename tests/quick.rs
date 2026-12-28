@@ -364,6 +364,44 @@ fn aWebAppIsNotItsBrowser() {
     assert_eq!(ids(&app("C:\\t\\left.exe", "", ""), vec![app("C:\\t\\left.exe", "", "")]), None);
 }
 #[test]
+fn anAppKeepsItsPicture() {
+    ownFolder();
+    gdip::startup();
+    let app = |target: &str, id: &str| App { target: w(target), aumid: w(id), ..App::default() };
+    let colour = |c: u32, n: i32| bitmapOf(&vec![c; (n * n) as usize], n, n);
+    let window = |a: App, icon: BitmapPtr| Win { app: a, icon, ..Win::default() };
+    let same = |a: BitmapPtr, b: &BitmapPtr| a.is_some_and(|a| Arc::ptr_eq(&a, b.as_ref().unwrap()));
+    let red = colour(0xFFFF0000, 32);
+    let explorer = windowsDir() + "\\explorer.exe";
+    for id in ["", "Microsoft.Windows.Explorer"] {
+        let a = App { target: explorer.clone(), aumid: w(id), ..App::default() };
+        let own = appIcon(&a, 32);
+        assert!(own.is_some());
+        assert!(same(iconOf(&window(a, red.clone()), 32), &own), "File Explorer, whatever folder its window shows");
+    }
+    // Nobody but its window knows how that one looks, on every monitor
+    let unknown = window(app("C:\\nowhere\\loose.exe", ""), red.clone());
+    for px in [16, 32, 64] { assert!(same(iconOf(&unknown, px), &red)); }
+    let folders = app("C:\\Windows\\explorer.exe", "Microsoft.Windows.Explorer");
+    assert!(sameApp(&folders, &app("c:\\windows\\Explorer.EXE", "")) && !sameApp(&folders, &app("C:\\Windows\\explorer.exe", "Microsoft.Windows.ControlPanel")));
+}
+#[test]
+fn iconsAreComparedWhateverTheirSize() {
+    gdip::startup();
+    let half = |n: i32, c: u32| bitmapOf(&(0..n * n).map(|i| if i % n < n / 2 { c } else { 0 }).collect::<Vec<_>>(), n, n).unwrap();
+    assert!(alike(&half(32, 0xFF2080FF), &half(256, 0xFF2080FF)) && alike(&half(48, 0xFF2080FF), &half(16, 0xFF2080FF)));
+    assert!(!alike(&half(32, 0xFF2080FF), &half(32, 0xFFFFD040)) && !alike(&half(32, 0xFF2080FF), &half(32, 0)));
+}
+#[test]
+fn startCallsAProgramByItsPlace() {
+    let ids = |t: &WString| startIds(t).iter().map(|i| i.to_string()).collect::<Vec<_>>();
+    let program = systemDir() + "\\notepad.exe";
+    let all = ids(&program);
+    assert!(all.contains(&"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\notepad.exe".to_string()) && all.last() == Some(&program.to_string()), "{all:?}");
+    assert_eq!(ids(&w("D:\\own\\program.exe")), ["D:\\own\\program.exe"]);
+}
+
+#[test]
 fn aPictureInFullSizeHasNoInvisibleEdges() {
     let r = rc(93, 100, 507, 407); // 7 left, right and below
     let whole = rc(100, 100, 500, 400);
@@ -382,7 +420,8 @@ fn sameAppByCopies(pin: &App, run: &App) -> bool {
     if store(pin) && store(run) { return false; }
     let (a, b) = (lower(&pin.target), lower(&run.target));
     if a.empty() || b.empty() || baseName(&b) == "applicationframehost.exe" { return false; }
-    if a == b { return true; }
+    let folders = |x: &App| x.aumid.empty() || lower(&x.aumid) == "microsoft.windows.explorer"; // since 0.29 the control panel is not File Explorer
+    if a == b { return baseName(&a) != "explorer.exe" || (folders(pin) && folders(run)); }
     if baseName(&a) == "update.exe" || (baseName(&a) == baseName(&b) && dirName(&a) == dirName(dirName(&b))) { return b.starts(dirName(&a) + "\\"); }
     false
 }
@@ -390,7 +429,7 @@ fn sameAppByCopies(pin: &App, run: &App) -> bool {
 fn appsAreTheSameWhateverTheSizeOfTheirLetters() {
     let targets = ["", "x.exe", "C:\\x.exe", "C:\\Programy\\ŻÓŁĆ\\Gęś.exe", "c:\\programy\\żółć\\GĘŚ.EXE", "C:\\Programy\\ŻÓŁĆ\\app-1.2\\Gęś.exe", "C:\\Programy\\ŻÓŁĆ\\Update.exe", "C:\\Programy\\ŻÓŁĆowy\\Gęś.exe",
                    "C:/a/b.exe", "C:/a/1/b.exe", "\\b.exe", "Update.exe", "\\Update.exe", "C:\\Windows\\System32\\ApplicationFrameHost.exe", "C:\\Windows\\explorer.exe", "C:\\Δ\\Σ.exe", "c:\\δ\\σ.exe", "C:\\\u{1F980}\\i.exe", "C:\\\u{1F980}\\I.exe", "C:\\İ\\ı.exe"];
-    let ids = ["", "Company.App", "company.APP", "Chrome._crx_abc", "Store.App_x!App", "store.app_X!app", "Store.Other_x!App"];
+    let ids = ["", "Company.App", "company.APP", "Microsoft.Windows.Explorer", "Chrome._crx_abc", "Store.App_x!App", "store.app_X!app", "Store.Other_x!App"];
     let args = ["", "--app-id=abc", "--APP-ID=abc", "--profile=1 --app-id=abc"];
     let mut all = vec![];
     for t in targets { for i in ids { for a in args { all.push(App { target: w(t), aumid: w(i), args: w(a), ..Default::default() }); } } }

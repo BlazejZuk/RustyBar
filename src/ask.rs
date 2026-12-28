@@ -7,7 +7,7 @@ use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 
-pub enum Answer { Icon(BitmapPtr), Name(WString) }
+pub enum Answer { Icon(BitmapPtr), Name(WString), Own(bool) }
 type Question = Box<dyn FnOnce() -> Answer + Send>;
 struct Desk {
     open: BTreeSet<WString>,                 // asked and not answered yet

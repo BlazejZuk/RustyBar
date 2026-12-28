@@ -25,6 +25,7 @@ half a minute, it ends them, and they start again in the same way.
 - Tray icons are on both bars. The ones you keep visible in Windows sit on the bar, the rest are under
   the ^ arrow. Right-click an empty spot > Choose which tray icons stay visible to change that.
 - Right-click a button: recent files and tasks of the app, and window commands.
+- An app's button keeps the app's icon, whatever its window shows: File Explorer looks the same in every folder.
 - Right-click a button > Choose another icon: any picture or program icon instead of the app's own.
 - Network, sound and battery icons: click for quick settings, scroll the mouse wheel to change the volume.
   On a monitor with other scaling than the main one, where Windows cannot show its quick settings, RustyBar opens

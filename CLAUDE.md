@@ -48,7 +48,10 @@ Windows is the only target. Linux is just where Claude compiles and tests it.
   one that is away keeps its own. `test/every.sh` tries it.
 - The apps of a bar are one row (`Pins::row` in `src/config.rs`): pins, and between or before them apps that are not pinned (`placed`). Up to the last pin the row
   is saved; behind it the order of `g_windows` decides. `dropItem` in `src/bar/b.rs` moves things in it, `test/order.sh` tries it.
-- A web app (`webAppIds` in `src/apps.rs`) gets its picture by its ID, never from its window or its program: both can show the logo of the browser. The test build knows one, `webapp.exe`.
+- An app's button keeps the picture of the app (`faceOf` in `src/apps.rs`), as on Windows' taskbar: whatever Start lists, a pin, a store app and File Explorer never take that of their
+  window, which can show the folder or file in it. Only what Start does not know, and programs that run others (Java), have the icon of their window, and that stays after ten seconds (`iconKept`).
+  Always ask `iconOf` for the picture of a window. A web app (`webAppIds`) gets its picture by its ID, never from its window or its program: both can show the logo of the browser. The test build knows
+  one, `webapp.exe`. Wine gives nobody the icon of another program's window, so `test/windows/faces.ps1` tries this on real Windows (Actions > Lab).
 - `src/rules.rs` has the rules for the monitor and size of windows (`rules.txt`, and `monitors.txt` per app), `launch.rs` acts
   on them. Windows gets place and size of a window without scaling of its own wrong when one `SetWindowPos` sets both.
 - Windows that Explorer opens from a folder go to the monitor of that folder (`besideFolder` in `launch.rs`), also dialogs that belong to a hidden window; the log says the

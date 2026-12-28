@@ -9,6 +9,7 @@ use windows::Win32::Storage::FileSystem::{DeleteFileW, GetFileAttributesW, FILE_
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, IPersistFile, CLSCTX_INPROC_SERVER, STGM_READ};
 use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Registry::{RegGetValueW, HKEY_CLASSES_ROOT, HKEY_LOCAL_MACHINE, RRF_RT_ANY, RRF_RT_REG_SZ};
 use windows::Win32::System::SystemInformation::{GetTickCount, GetTickCount64};
 use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThread, OpenProcess, QueryFullProcessImageNameW, SetThreadPriority, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION, THREAD_PRIORITY_TIME_CRITICAL};
 use windows::Win32::System::Variant::VT_LPWSTR;
@@ -16,8 +17,8 @@ use windows::Win32::UI::HiDpi::{GetAwarenessFromDpiAwarenessContext, GetDpiForMo
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetLastInputInfo, LASTINPUTINFO, VK_LBUTTON};
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::Shell::{
-    IShellItem2, IShellItemImageFactory, IShellLinkW, SHCreateItemFromParsingName, SHGetFileInfoW, ShellLink, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON,
-    SIGDN_NORMALDISPLAY, SIIGBF_ICONONLY,
+    ExtractIconExW, IShellItem2, IShellItemImageFactory, IShellLinkW, SHCreateItemFromParsingName, SHGetFileInfoW, ShellLink, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON,
+    FOLDERID_ProgramFilesX64, FOLDERID_ProgramFilesX86, FOLDERID_System, FOLDERID_SystemX86, FOLDERID_Windows, SIGDN_NORMALDISPLAY, SIIGBF_ICONONLY,
 };
 
 pub static g_windows: List<Win> = List::new(); // in first-seen order
@@ -152,6 +153,9 @@ pub fn sameLetters(a: &[u16], b: &[u16]) -> bool {
 fn parted(path: &[u16]) -> (&[u16], &[u16]) {
     match path.iter().rposition(|&c| c == b'\\' as u16 || c == b'/' as u16) { Some(i) => (&path[..i], &path[i + 1..]), None => (&[], path) }
 }
+// Explorer's program shows more than folders. The control panel and others come with an ID of their own, and are apps of their own on Windows' taskbar too.
+fn isExplorer(name: &[u16]) -> bool { "explorer.exe".units(|n| sameLetters(name, n)) }
+fn showsFolders(a: &App) -> bool { a.aumid.empty() || "microsoft.windows.explorer".units(|n| sameLetters(&a.aumid, n)) }
 pub fn sameApp(pin: &App, run: &App) -> bool {
     if !pin.aumid.empty() && sameLetters(&pin.aumid, &run.aumid) { return true; }
     if isWebApp(pin) || isWebApp(run) { return isWebApp(pin) && isWebApp(run) && pin.args == run.args && !pin.args.empty(); }
@@ -159,7 +163,7 @@ pub fn sameApp(pin: &App, run: &App) -> bool {
     let (a, b) = (&pin.target[..], &run.target[..]);
     let ((dirA, nameA), (dirB, nameB)) = (parted(a), parted(b));
     if a.is_empty() || b.is_empty() || "applicationframehost.exe".units(|n| sameLetters(nameB, n)) { return false; }
-    if sameLetters(a, b) { return true; }
+    if sameLetters(a, b) { return !isExplorer(nameB) || (showsFolders(pin) && showsFolders(run)); }
     // Discord, Slack and similar start through a program one folder above the real one.
     ("update.exe".units(|n| sameLetters(nameA, n)) || (sameLetters(nameA, nameB) && sameLetters(dirA, parted(dirB).0))) &&
         b.len() > dirA.len() && b[dirA.len()] == b'\\' as u16 && sameLetters(&b[..dirA.len()], dirA)
@@ -251,7 +255,7 @@ fn fromHBitmap(hb: HBITMAP) -> BitmapPtr {
 // Draw on black and on white; the difference between the two is the transparency.
 // This handles every icon format, old mask-only ones included.
 pub fn iconToBitmap(ic: HICON) -> BitmapPtr { let (w, h, px) = iconPixels(ic)?; bitmapOf(&px, w, h) }
-fn bitmapOf(px: &[u32], w: i32, h: i32) -> BitmapPtr {
+pub fn bitmapOf(px: &[u32], w: i32, h: i32) -> BitmapPtr {
     let b = Arc::new(Bitmap::new(w, h, PixelFormat32bppPARGB));
     if filled(&b, px, w, h) { Some(b) } else { None }
 }
@@ -545,8 +549,8 @@ pub fn appsAnswered() -> bool {
     let all = asked();
     let any = !all.is_empty();
     for (key, a) in all {
-        let key = key.substr(5); // without "icon|" or "name|"
-        match a { Answer::Icon(b) => iconKeep(key, b), Answer::Name(n) => nameKeep(key, n) }
+        let key = key.substr(5); // without "icon|", "name|" or "face|"
+        match a { Answer::Icon(b) => iconKeep(key, b), Answer::Name(n) => nameKeep(key, n), Answer::Own(own) => { g_own.get().insert(key, own); } }
     }
     any
 }
@@ -594,14 +598,107 @@ pub fn appIcon(a: &App, px: i32) -> BitmapPtr {
     })
 }
 
-fn windowIcon(h: HWND, a: &App, now: &BitmapPtr, is: &mut usize) -> BitmapPtr { // now: made from is, and kept if the window still has that one
+// Whose picture a button shows. A window can change its own at any time: File Explorer's is the folder in it, others show what they are busy with.
+// Windows' taskbar takes the picture that belongs to the app if Start has the app or its registration says so, and that of the window for all others.
+fn registered(name: &WString, what: &str) -> bool { unsafe { RegGetValueW(HKEY_CLASSES_ROOT, &(w("Applications\\") + name).h(), &w(what).h(), RRF_RT_ANY, None, None, None) == ERROR_SUCCESS } }
+/// Programs that only run others, such as Java: their windows know better what they are
+fn runsOthers(name: &WString) -> bool {
+    static hosts: std::sync::OnceLock<WString> = std::sync::OnceLock::new();
+    let all = hosts.get_or_init(|| {
+        let (mut t, mut n) = ([0u16; 2048], 4096u32);
+        let key = windows::core::w!("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileAssociation");
+        let ok = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, key, windows::core::w!("HostApps"), RRF_RT_REG_SZ, None, Some(t.as_mut_ptr() as *mut c_void), Some(&mut n)) } == ERROR_SUCCESS;
+        w(";") + if ok { lower(WString::upTo0(&t)) } else { w("applaunch.exe;dllhost.exe;hh.exe;java.exe;javaw.exe;mmc.exe;mshta.exe;rundll32.exe;winhlp32.exe") } + ";"
+    });
+    all.find(&(w(";") + lower(name) + ";"), 0) != NPOS || registered(name, "IsHostApp")
+}
+/// How Start calls a program that has no ID of its own: by its place, with an ID for the folders that every Windows has
+pub fn startIds(path: &WString) -> Vec<WString> {
+    let mut ids = vec![];
+    for f in [FOLDERID_System, FOLDERID_SystemX86, FOLDERID_Windows, FOLDERID_ProgramFilesX64, FOLDERID_ProgramFilesX86] {
+        let d = knownFolder(&f) + "\\";
+        if d.size() > 3 && path.size() > d.size() && sameLetters(&path[..d.size()], &d) { ids.push(ws!("{{{:?}}}\\", f) + path.substr(d.size())); }
+    }
+    ids.push(path.clone());
+    ids
+}
+fn inStart(id: &WString) -> bool {
+    #[cfg(RUSTYBAR_TEST)] return lower(id).ends("\\listed.exe"); // Wine's Start knows no apps
+    #[cfg(not(RUSTYBAR_TEST))] unsafe { SHCreateItemFromParsingName::<_, _, IShellItem2>(&(w("shell:AppsFolder\\") + id).h(), None).is_ok() }
+}
+/// On any thread, as it asks the shell. pinned: it is on a bar, where its own picture is seen while it is closed
+fn hasOwnPicture(a: &App, pinned: bool) -> bool {
+    let name = baseName(&a.target);
+    if !a.aumid.empty() && inStart(&a.aumid) { return true; }
+    if name.empty() { return false; }
+    if registered(&name, "TaskbarGroupIcon") || registered(&name, "UseExecutableForTaskbarGroupIcon") { return true; }
+    if runsOthers(&name) { return false; }
+    (a.aumid.empty() && startIds(&a.target).iter().any(inStart)) || (pinned && unsafe { ExtractIconExW(&a.target.h(), -1, None, None, 0) } > 0) // one without an icon would look like any other
+}
+static g_own: G<BTreeMap<WString, bool>> = G::new(BTreeMap::new()); // the cache of hasOwnPicture
+/// The picture that an app has whatever its windows show. None: only its windows know it, or nobody has found out yet
+pub fn faceOf(a: &App, px: i32) -> BitmapPtr {
+    if let Some(own) = ownIcon(a, px) { return Some(own); }
+    if isBrowsersApp(a) { return webAppIcon(a, px); }
+    if isStoreApp(a) || (isExplorer(parted(&a.target).1) && showsFolders(a)) { return appIcon(&pinOf(a).unwrap_or_else(|| a.clone()), px); }
+    let pin = pinOf(a);
+    let key = &a.target + "|" + &a.aumid + if pin.is_some() { "|pin" } else { "|" };
+    let known = g_own.get().get(&key).copied();
+    let own = known.or_else(|| {
+        let (b, pinned) = (a.clone(), pin.is_some());
+        let Some(Answer::Own(own)) = askShell(&(w("face|") + &key), move || Answer::Own(hasOwnPicture(&b, pinned))) else { return None };
+        g_own.get().insert(key, own);
+        Some(own)
+    });
+    if own != Some(true) { return None; }
+    appIcon(&pin.unwrap_or_else(|| a.clone()), px)
+}
+/// The pin of that very program: its button shall look the same, open or closed. Not one with another ID, such as that of another profile of a browser
+fn pinOf(a: &App) -> Option<App> {
+    let cfg = g_cfg.get();
+    cfg.pins.iter().flat_map(|m| m.apps.iter()).find(|p| {
+        if p.aumid.empty() || a.aumid.empty() { sameLetters(&p.target, &a.target) && sameApp(p, a) } else { sameLetters(&p.aumid, &a.aumid) }
+    }).cloned()
+}
+/// What a button shows for a window, as large as it is drawn
+pub fn iconOf(w: &Win, px: i32) -> BitmapPtr {
+    if let Some(b) = faceOf(&w.app, px) { return Some(b); }
+    let Some(i) = &w.icon else { return appIcon(&w.app, px) };
+    // The same picture from the program, when that of the window is too small for this design
+    if w.iconLike && i.GetWidth() * 5 < px * 4 { if let Some(big) = appIcon(&w.app, px) { if big.GetWidth() > i.GetWidth() { return Some(big); } } }
+    Some(i.clone())
+}
+/// Whether two icons show the same, whatever their size
+pub fn alike(a: &Bitmap, b: &Bitmap) -> bool {
+    const N: usize = 16;
+    let small = |i: &Bitmap| {
+        let to = Bitmap::new(N as i32, N as i32, PixelFormat32bppPARGB);
+        let g = Graphics::fromImage(&to);
+        g.SetInterpolationMode(InterpolationModeHighQualityBilinear);
+        g.SetPixelOffsetMode(PixelOffsetModeHalf);
+        g.DrawImageF(i, RectF::new(0, 0, N as i32, N as i32));
+        drop(g);
+        let mut d = BitmapData::default();
+        let mut px = vec![0u32; N * N];
+        if to.LockBits(&Rect::new(0, 0, N as i32, N as i32), ImageLockModeRead, PixelFormat32bppPARGB, &mut d) == Ok_ {
+            for (y, row) in px.chunks_mut(N).enumerate() { unsafe { std::ptr::copy_nonoverlapping((d.Scan0 as *const u8).offset(y as isize * d.Stride as isize) as *const u32, row.as_mut_ptr(), N); } }
+            to.UnlockBits(&mut d);
+        }
+        px
+    };
+    let off: u32 = small(a).iter().zip(small(b)).map(|(x, y)| x.to_le_bytes().iter().zip(y.to_le_bytes()).map(|(&p, q)| p.abs_diff(q) as u32).sum::<u32>()).sum();
+    off < 16 * (N * N * 4) as u32
+}
+
+const kSettles: u64 = 10000; // milliseconds: some programs show their window first and give it its picture later
+/// The picture of a window. now: made from is, and kept if the window still has that one. false: it did not answer, so this can be something else than it has
+fn windowIcon(h: HWND, a: &App, now: &BitmapPtr, is: &mut usize) -> (BitmapPtr, bool) {
     let was = *is;
     *is = 0;
-    if let Some(own) = ownIcon(a, 256) { return Some(own); }
-    if let Some(b) = webAppIcon(a, 64) { return Some(b); }
-    if !isStoreApp(a) {
+    if let Some(b) = faceOf(a, 64) { return (Some(b), true); }
+    let mut silent = false; // and asking for the other size would only wait once more
+    if !isStoreApp(a) && !(isExplorer(parted(&a.target).1) && showsFolders(a)) {
         // Web apps of a browser sometimes name an icon with nothing in it, so each is tried until one shows something.
-        let mut silent = false; // it did not answer, and asking for the other size would only wait once more
         for from in 0..4 {
             let mut r = 0usize;
             unsafe {
@@ -611,14 +708,15 @@ fn windowIcon(h: HWND, a: &App, now: &BitmapPtr, is: &mut usize) -> BitmapPtr { 
                     _ => r = GetClassLongPtrW(h, GCLP_HICONSM),
                 }
             }
+            if silent && now.is_some() { *is = was; return (now.clone(), false); }
             if r == 0 { continue; }
-            if r == was && now.is_some() { *is = r; return now.clone(); }
-            if let Some(b) = iconToBitmap(HICON(r as *mut c_void)) { *is = r; return Some(b); }
+            if r == was && now.is_some() { *is = r; return (now.clone(), true); }
+            if let Some(b) = iconToBitmap(HICON(r as *mut c_void)) { *is = r; return (Some(b), !silent); }
             static told: G<BTreeSet<(usize, i32)>> = G::new(BTreeSet::new());
             if told.get().len() < 100 && told.get().insert((h.0 as usize, from)) { logf!("{} names an icon with nothing in it ({}), so another one is used", baseName(&a.target), from); }
         }
     }
-    appIcon(a, 32).or_else(|| now.clone()) // better the one it had than none
+    (appIcon(a, 32).or_else(|| now.clone()), !silent) // better the one it had than none
 }
 
 // ---- window list ---------------------------------------------------------
@@ -673,7 +771,7 @@ pub fn refreshWindows() -> bool {
     live.reverse(); // oldest first
     for &h in &live {
         if findWin(h).is_none() {
-            let n = Win { hwnd: h, app: appOf(h), ..Default::default() };
+            let n = Win { hwnd: h, app: appOf(h), since: unsafe { GetTickCount64() }, ..Default::default() };
             g_windows.push(n);
             changed = true;
         }
@@ -688,16 +786,19 @@ pub fn refreshWindows() -> bool {
             changeWin(h, |w| w.mon = m);
             changed = true;
         }
-        // Asking a window for its icon means waiting for its answer, so not every time its title changes.
-        if (w.icon.is_none() || (w.iconOld && unsafe { GetTickCount64() }.wrapping_sub(w.iconAt) > 1500)) && !unsafe { IsHungAppWindow(h) }.as_bool() {
+        // Asking a window for its icon means waiting for its answer, so not every time its title changes. And after a while it keeps the one it has:
+        // the button of an app is found by its picture, so that must not change with what the app does.
+        let now = unsafe { GetTickCount64() };
+        let (age, asked) = (now.wrapping_sub(w.since), now.wrapping_sub(w.iconAt));
+        if (w.icon.is_none() || (!w.iconKept && ((w.iconOld && asked > 1500) || (age > kSettles && asked > 5000)))) && !unsafe { IsHungAppWindow(h) }.as_bool() {
             let was = w.icon.clone();
-            let now = unsafe { GetTickCount64() };
             changeWin(h, |w| { w.iconOld = false; w.iconAt = now; });
             // The window and the shell are asked, and that takes a while: the list can be another one afterwards.
             let (app, mut is) = (w.app.clone(), w.iconIs);
-            let icon = windowIcon(h, &app, &was, &mut is);
+            let (icon, sure) = windowIcon(h, &app, &was, &mut is);
             changed |= !samePicture(&icon, &was);
-            changeWin(h, |w| { w.icon = icon; w.iconIs = is; });
+            let like = is != 0 && icon.as_ref().is_some_and(|i| appIcon(&app, 32).is_some_and(|p| alike(i, &p)));
+            changeWin(h, |w| { w.icon = icon; w.iconIs = is; w.iconLike = like; w.iconKept = sure && age > kSettles; });
         }
     }
     changed
