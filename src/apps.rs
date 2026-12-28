@@ -787,14 +787,18 @@ pub fn moveAtOnce(h: HWND, to: HMONITOR) -> bool {
     let (Some(a), Some(b)) = (info(from), info(to)) else { return false };
     let mut r = RECT::default();
     unsafe { if from == to || IsIconic(h).as_bool() || GetWindowRect(h, &mut r).is_err() { return false; } }
+    // While the program does not listen, it can put the window somewhere else, and that comes here again. Only the last time counts for its size and place.
+    static newest: Shared<(u64, BTreeMap<usize, u64>)> = Shared::new((0, BTreeMap::new()));
+    let mine = newest.change(|n| { n.0 += 1; n.1.insert(key(h), n.0); n.0 });
     let it = (Sent(from), Sent(to), Sent(h), Sent(a), Sent(b), Sent(r));
     let job = move || {
         let (from, to, h, a, b, r) = (it.0.take(), it.1.take(), it.2.take(), it.3.take(), it.4.take(), it.5.take());
         let n = if unsafe { IsZoomed(h) }.as_bool() { filling(&r, &a, &b, dpiOf(from), dpiOf(to)) } else { placeOn(&r, &a.rcWork, &b.rcWork, 96, 96, false) };
         unsafe {
             let _ = SetWindowPos(h, None, n.left, n.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING);
-            if IsWindow(Some(h)).as_bool() && monitorOf(h) == to { settle(h, &r, &a, &b, dpiOf(from), dpiOf(to)); }
         }
+        let last = newest.change(|n| if n.1.get(&key(h)) == Some(&mine) { n.1.remove(&key(h)) } else { None }).is_some();
+        if last && unsafe { IsWindow(Some(h)) }.as_bool() && monitorOf(h) == to { settle(h, &r, &a, &b, dpiOf(from), dpiOf(to)); }
     };
     {
         let mut m = moversNow();

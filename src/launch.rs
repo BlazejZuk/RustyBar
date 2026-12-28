@@ -137,14 +137,13 @@ static g_desktop: Shared<HWND> = Shared::new(NO_WINDOW);
 struct Icon { mon: HMONITOR, from: u64, to: u64, folder: HWND, pid: u32, until: u64 } // folder: null for the desktop; pid: the program that showed its first window, and until when more of them count
 static g_icon: Shared<Icon> = Shared::new(Icon { mon: NO_MONITOR, from: 0, to: 0, folder: NO_WINDOW, pid: 0, until: 0 });
 static g_iconBefore: Shared<BTreeSet<usize>> = Shared::new(BTreeSet::new()); // the windows that could be seen then
-fn iconUsed(mon: HMONITOR, folder: HWND) {
+fn iconUsed(mon: HMONITOR, folder: HWND, open: &dyn Fn() -> BTreeSet<usize>) {
     let now = ticks();
-    if now > g_icon.v().from + unsafe { GetDoubleClickTime() } as u64 { g_iconBefore.set(appWindowsNow()); }
+    if now > g_icon.v().from + unsafe { GetDoubleClickTime() } as u64 { g_iconBefore.set(open()); }
     g_icon.set(Icon { mon, from: now, to: now + 10000, folder, pid: 0, until: 0 });
 }
 // Folders open things as soon as the button goes down, and an app that is loaded already shows its window before it is up again.
 static g_iconPress: Shared<Option<POINT>> = Shared::new(None); // where a folder or the desktop was pressed, None: the last press was somewhere else
-fn iconPressed(mon: HMONITOR, folder: HWND, at: POINT) { iconUsed(mon, folder); g_iconPress.set(Some(at)); }
 fn iconLeft() { let i = g_icon.v(); g_icon.set(Icon { to: min(i.to, ticks()), ..i }); }
 /// When its program started, as ticks() would have said it then
 fn startOf(pid: u32) -> u64 {
@@ -823,7 +822,8 @@ fn lookAgain(new: HWND) {
 /// The same for the thread at the door
 pub fn lookFor(new: HWND) {
     let Some(p) = momentLast() else { return };
-    lookAround(|h| p.known.contains(&key(h)));
+    let open = || p.windows.iter().filter(|w| isAppWindow(w.0, false)).map(|w| key(w.0)).collect(); // quicker than to ask Windows for all
+    lookAround(p.fronts, &|h| p.known.contains(&key(h)), &open);
     wasNotThere(new);
 }
 fn wasNotThere(new: HWND) {
@@ -841,8 +841,7 @@ fn keyPressed(down: &mut BTreeSet<u16>) -> bool {
     any
 }
 /// Remembers where the person did something last. A key has no place: it is meant for the window in front.
-fn acted(press: bool) {
-    let f = unsafe { GetForegroundWindow() };
+fn acted(press: bool, f: HWND) {
     if !hasTitleBar(f) && fills(f) && isAppWindow(f, false) && (!press || withMouse() == monitorOf(f)) { return; } // a game: what comes meanwhile comes by itself
     let a = Act { at: ticks(), mon: if press || !isAppWindow(f, false) { withMouse() } else { monitorOf(f) } };
     g_acts.change(|all| {
@@ -856,8 +855,9 @@ static g_look: std::sync::Mutex<Look> = std::sync::Mutex::new(Look { was: false,
 static g_presses: Shared<(u64, bool)> = Shared::new((0, false)); // how many there were, and whether the last one was with the left button
 /// Apps opened from an icon or the menu of the desktop, or from a folder, belong to that monitor too. There is no event for a click there, so this
 /// looks at the mouse buttons and at what is under the pointer. The bars do it a few times a second, and the door when a window has come: whoever is
-/// first sees a press, and both know of it then. known: whether that window was there before.
-fn lookAround(known: impl Fn(HWND) -> bool) {
+/// first sees a press, and both know of it then. fronts: what was in front as far as is known; known: whether that window was
+/// there before; open: the windows that can be seen.
+fn lookAround(fronts: [HWND; 2], known: &dyn Fn(HWND) -> bool, open: &dyn Fn() -> BTreeSet<usize>) {
     let mut look = match g_look.try_lock() { Ok(l) => l, Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(), Err(_) => return };
     // The lowest bit: pressed and let go again since the last look.
     let (left, right) = unsafe { (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16, GetAsyncKeyState(VK_RBUTTON.0 as i32) as u16) };
@@ -867,11 +867,11 @@ fn lookAround(known: impl Fn(HWND) -> bool) {
     let key_ = unsafe { GetAsyncKeyState(VK_RETURN.0 as i32) } as u16;
     let enter = key_ != 0 && !look.entered;
     look.entered = key_ & 0x8000 != 0;
-    if keyPressed(&mut look.down) || press || enter { acted(press); }
-    if enter {
-        let f = unsafe { GetForegroundWindow() };
-        if isFolder(f) { iconUsed(monitorOf(f), f); }
-    }
+    // What a key has opened can be in front already.
+    let fg = unsafe { GetForegroundWindow() };
+    let front = [fg, fronts[0], fronts[1]].into_iter().find(|&f| known(f)).unwrap_or(fg);
+    if keyPressed(&mut look.down) || press || enter { acted(press, front); }
+    if enter && isFolder(front) { iconUsed(monitorOf(front), front, open); }
     if [VK_MENU, VK_LWIN, VK_RWIN].into_iter().any(held) { iconLeft(); g_fromDesktop.set(false); } // to another window by keyboard
     if down || press || [VK_MENU, VK_LWIN, VK_RWIN, VK_CONTROL, VK_SHIFT, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2].into_iter().any(held) { g_hand.set(ticks()); }
     if press || down || held(VK_LWIN) || held(VK_RWIN) { g_pressed.set(ticks()); }
@@ -889,20 +889,21 @@ fn lookAround(known: impl Fn(HWND) -> bool) {
     g_presses.change(|n| *n = (n.0 + 1, left != 0));
     g_iconPress.set(None);
     let known = known(h); // one that came just now was not there to be clicked
+    let iconPressed = |mon: HMONITOR, folder: HWND| { iconUsed(mon, folder, open); g_iconPress.set(Some(p)); };
     if isFolder(h) {
         let mut r = RECT::default();
         let m = monitorOf(h);
         unsafe { let _ = GetWindowRect(h, &mut r); }
         // Its tabs and the buttons that close and minimize it open nothing.
         if known && p.y < r.top + 36 * dpiOf(m) as i32 / 96 { iconLeft(); }
-        else if known { iconPressed(m, h, p); }
+        else if known { iconPressed(m, h); }
     }
-    else if c == "Progman" || c == "WorkerW" { iconPressed(unsafe { MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST) }, NO_WINDOW, p); }
-    else if !g_icon.v().folder.0.is_null() && !hasTitleBar(h) && !c.isAt(0, 6, "Shell_") && isExplorers(&exeOf(h)) { iconPressed(g_icon.v().mon, g_icon.v().folder, p); } // the menu of the folder
-    else if !g_icon.v().mon.0.is_null() && lower(baseName(&exeOf(h))) == "openwith.exe" { iconPressed(g_icon.v().mon, g_icon.v().folder, p); } // which app shall open it
+    else if c == "Progman" || c == "WorkerW" { iconPressed(unsafe { MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST) }, NO_WINDOW); }
+    else if !g_icon.v().folder.0.is_null() && !hasTitleBar(h) && !c.isAt(0, 6, "Shell_") && isExplorers(&exeOf(h)) { iconPressed(g_icon.v().mon, g_icon.v().folder); } // the menu of the folder
+    else if !g_icon.v().mon.0.is_null() && lower(baseName(&exeOf(h))) == "openwith.exe" { iconPressed(g_icon.v().mon, g_icon.v().folder); } // which app shall open it
     else if known || isAppWindow(h, false) || c.isAt(0, 9, "RustyBar.") || c.isAt(0, 6, "Shell_") { iconLeft(); }
     if c == "Progman" || c == "WorkerW" {
-        if !g_fromDesktop.v() || now.wrapping_sub(look.last) > unsafe { GetDoubleClickTime() } as u64 { g_startBefore.set(appWindowsNow()); }
+        if !g_fromDesktop.v() || now.wrapping_sub(look.last) > unsafe { GetDoubleClickTime() } as u64 { g_startBefore.set(open()); }
         g_desktop.set(h);
         g_startMon.set(unsafe { MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST) });
         g_fromDesktop.set(true);
@@ -915,7 +916,7 @@ fn lookAround(known: impl Fn(HWND) -> bool) {
 pub fn launchDesktopTick() {
     static seen: G<u64> = G::new(0);
     static front: G<HWND> = G::new(NO_WINDOW);
-    lookAround(|h| g_known.get().contains(&key(h)));
+    lookAround(g_fronts.v(), &|h| g_known.get().contains(&key(h)), &appWindowsNow);
     let (n, left) = g_presses.v();
     let fg = unsafe { GetForegroundWindow() };
     let other = fg != front.v();

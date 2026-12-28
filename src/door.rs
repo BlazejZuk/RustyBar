@@ -81,7 +81,7 @@ fn keep(h: HWND, mut g: Guest, since: Instant) {
         let asked = since.elapsed();
         while monitorOf(h) != g.home.mon && since.elapsed() < asked + Duration::from_millis(1) { unsafe { let _ = SwitchToThread(); } } // the next event is not to find it where it was
         let (took, late, k) = (since.elapsed().as_micros(), now - g.shown, key(h));
-        logLater(move || format!("moved {} {}, in {took} us", baseName(&exeOf(windowOf(k))), if seen { format!("at once, {late} ms after it was shown") } else { "before it is shown".into() }));
+        logLater(move || format!("moved {} {}, in {took} us ({} to decide)", baseName(&exeOf(windowOf(k))), if seen { format!("at once, {late} ms after it was shown") } else { "before it is shown".into() }, asked.as_micros()));
     }
     if let Some(o) = g_guests.get().get_mut(&key(h)) { *o = g; }
 }
