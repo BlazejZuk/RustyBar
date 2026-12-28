@@ -10,7 +10,7 @@ use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, IPersistFile,
 use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::{GetTickCount, GetTickCount64};
-use windows::Win32::System::Threading::{GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION};
+use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThread, OpenProcess, QueryFullProcessImageNameW, SetThreadPriority, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION, THREAD_PRIORITY_TIME_CRITICAL};
 use windows::Win32::System::Variant::VT_LPWSTR;
 use windows::Win32::UI::HiDpi::{GetAwarenessFromDpiAwarenessContext, GetDpiForMonitor, GetWindowDpiAwarenessContext, DPI_AWARENESS_PER_MONITOR_AWARE, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetLastInputInfo, LASTINPUTINFO, VK_LBUTTON};
@@ -70,6 +70,18 @@ unsafe fn packagedId(p: HANDLE, len: &mut u32, buf: *mut u16) -> bool {
         windows::Win32::System::LibraryLoader::GetProcAddress(k, windows::core::s!("GetApplicationUserModelId")).map(|f| std::mem::transmute::<_, Call>(f))
     });
     found.is_some_and(|f| f(p, len, buf) == 0)
+}
+/// The program of a window, with its folder. Much quicker than all about its app.
+pub fn exeOf(h: HWND) -> WString {
+    let mut pid = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return WString::new() };
+        let (mut buf, mut n) = ([0u16; 1024], 1024u32);
+        let ok = QueryFullProcessImageNameW(p, PROCESS_NAME_FORMAT(0), PWSTR(buf.as_mut_ptr()), &mut n).is_ok();
+        let _ = CloseHandle(p);
+        if ok { WString(buf[..n as usize].to_vec()) } else { WString::new() }
+    }
 }
 pub fn appOf(h: HWND) -> App {
     let mut a = App::default();
@@ -314,6 +326,7 @@ pub fn choicesText(rows: &[ChoiceRow]) -> WString {
     }
     t
 }
+pub fn choiceOf(rows: &[ChoiceRow], a: &App) -> WString { rows.iter().find(|r| sameApp(&r.app, a) || sameApp(a, &r.app)).map_or(WString::new(), |r| r.value.clone()) }
 struct AppChoices { file: &'static str, rows: Vec<ChoiceRow>, read: bool }
 impl AppChoices {
     const fn new(file: &'static str) -> Self { AppChoices { file, rows: Vec::new(), read: false } }
@@ -324,8 +337,7 @@ impl AppChoices {
     }
     fn of(&mut self, a: &App) -> WString { // empty: nothing chosen
         if !self.read { self.load(); }
-        for r in &self.rows { if sameApp(&r.app, a) || sameApp(a, &r.app) { return r.value.clone(); } }
-        WString::new()
+        choiceOf(&self.rows, a)
     }
     fn set(&mut self, a: &App, value: &WString) -> bool {
         if !self.load() { return false; }
@@ -356,6 +368,11 @@ pub fn appsWithChoices() -> Vec<App> {
         for r in &c.rows { v.push(r.app.clone()); }
     }
     v
+}
+/// The monitors of the apps, chosen and last, for others who decide where windows go
+pub fn choicesNow() -> (Vec<ChoiceRow>, Vec<ChoiceRow>) {
+    let rows = |c: &G<AppChoices>| { let mut c = c.get(); if !c.read { c.load(); } c.rows.clone() };
+    (rows(&g_homes), rows(&g_last))
 }
 pub fn homeOf(a: &App) -> WString { g_homes.get().of(a) }
 pub fn setHome(a: &App, monitor: &WString) -> bool { g_homes.get().set(a, monitor) }
@@ -617,6 +634,7 @@ fn info(m: HMONITOR) -> Option<MONITORINFO> {
 }
 
 pub fn monitorOf(h: HWND) -> HMONITOR {
+    if let Some(m) = headsFor(h) { return m; }
     let mut wp = placement();
     let mut r = RECT::default();
     unsafe {
@@ -630,7 +648,7 @@ pub fn monitorOf(h: HWND) -> HMONITOR {
 // Some windows change monitors by themselves. The log shows which, to find out why: all that were
 // not dragged by the mouse or moved by us, with the time since the last key, click or mouse movement.
 fn logJump(w: &Win, to: HMONITOR) {
-    if info(w.mon).is_none() || info(to).is_none() { return; } // a monitor came or went
+    if info(w.mon).is_none() || info(to).is_none() || doorSays(w.hwnd).is_some() { return; } // a monitor came or went, or we keep it in its place
     unsafe {
         if GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000 != 0 || (w.moved != 0 && GetTickCount64().wrapping_sub(w.moved) < 4000) { return; }
         let mut in_ = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
@@ -768,29 +786,153 @@ fn putAcross(h: HWND, n: &RECT, work: &RECT, otherScaling: bool, more: SET_WINDO
     putWindow(h, n, more);
     putWindow(h, n, more)
 }
-/// Moves a window that is not on screen yet. It must not become visible by that, and its program is still busy starting,
-/// so nothing here waits for it. False: it is there already, or this has to wait until it is shown.
-pub fn moveUnseen(h: HWND, to: HMONITOR) -> bool {
-    unsafe {
-        if IsHungAppWindow(h).as_bool() { return false; }
-        // A store app gets its place first and is maximized right after. Moved between the two, it would be neither. Its answer comes when it is done with both.
-        let cloaked = IsWindowVisible(h).as_bool();
-        if cloaked && SendMessageTimeoutW(h, WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG | SMTO_BLOCK, 40, None).0 == 0 { return false; }
-        let from = monitorOf(h);
-        if from == to || IsIconic(h).as_bool() { return false; }
-        let (Some(a), Some(b)) = (info(from), info(to)) else { return false };
-        if IsZoomed(h).as_bool() { return cloaked && moveMaximized(h, &a, &b, dpiOf(from), dpiOf(to)); } // the call for it would show a hidden one
-        let mut r = RECT::default();
-        if GetWindowRect(h, &mut r).is_err() || r.bottom - r.top < 80 * dpiOf(from) as i32 / 96 { return false; } // it has no size of its own yet
-        let n = placeOn(&r, &a.rcWork, &b.rcWork, dpiOf(from), dpiOf(to), GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_THICKFRAME.0 != 0);
-        putAcross(h, &n, &b.rcWork, dpiOf(from) != dpiOf(to), SWP_ASYNCWINDOWPOS)
+// To make a thread takes longer than to wake one, and each is busy until the program listens that it moves something for. So a spare one is always waiting.
+struct Movers { jobs: std::collections::VecDeque<Box<dyn FnOnce() + Send>>, all: usize, idle: usize }
+static g_movers: std::sync::Mutex<Movers> = std::sync::Mutex::new(Movers { jobs: std::collections::VecDeque::new(), all: 0, idle: 0 });
+static g_moverWakes: std::sync::Condvar = std::sync::Condvar::new();
+const kMovers: (usize, usize) = (3, 24); // that many wait, and there are never more: programs that never listen again
+fn moversNow() -> std::sync::MutexGuard<'static, Movers> { g_movers.lock().unwrap_or_else(|e| e.into_inner()) }
+/// So many are ready that the first windows need not wait for one
+pub fn moversReady() {
+    let mut m = moversNow();
+    while m.idle < kMovers.0 + m.jobs.len() && m.all < kMovers.1 {
+        m.all += 1;
+        m.idle += 1; // it will be in a moment
+        std::thread::spawn(|| {
+            unsafe {
+                let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL); // a program that starts keeps all processors busy; this sleeps nearly always
+                let _ = IsGUIThread(true); // the first call that has to do with windows takes longer
+            }
+            let mut m = moversNow();
+            loop {
+                if let Some(job) = m.jobs.pop_front() {
+                    m.idle -= 1;
+                    drop(m);
+                    job();
+                    m = moversNow();
+                    m.idle += 1;
+                }
+                else if m.idle > kMovers.0 { m.idle -= 1; m.all -= 1; return; }
+                else { m = g_moverWakes.wait(m).unwrap_or_else(|e| e.into_inner()); }
+            }
+        });
     }
 }
-/// It stays maximized all the way, and gets a place on that monitor for when it no longer is
-fn moveMaximized(h: HWND, a: &MONITORINFO, b: &MONITORINFO, dpiFrom: u32, dpiTo: u32) -> bool {
-    let w = b.rcWork;
-    // First over there: a place on a monitor with other scaling than the one it is on would be scaled once more.
-    unsafe { SetWindowPos(h, None, w.left, w.top, w.right - w.left, w.bottom - w.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS).is_ok() && restoresThere(h, a, b, dpiFrom, dpiTo, WPF_ASYNCWINDOWPLACEMENT) }
+fn jumpTo(h: HWND, x: i32, y: i32) { unsafe { let _ = SetWindowPos(h, None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING); } }
+/// A window that is on its way to a monitor with another scaling. Before Windows lets it cross, it asks the program how large it is to be there, and a
+/// program that is busy starting answers late. Until then the window lies beside all monitors, where nobody sees it on the wrong one: Windows counts that
+/// place to the monitor that it comes from, so it gets there without a question. was, at: its left and top before and there; gaveUp: it took too long
+#[derive(Clone, Copy)]
+struct Aside { was: (i32, i32), at: (i32, i32), to: Sent<HMONITOR>, since: u64, gaveUp: bool }
+static g_aside: Shared<BTreeMap<usize, Aside>> = Shared::new(BTreeMap::new());
+const kAside: u64 = 2000; // then it is better seen on the wrong monitor than not at all
+pub fn corner(h: HWND) -> Option<(i32, i32)> { let mut r = RECT::default(); unsafe { GetWindowRect(h, &mut r).is_ok().then_some((r.left, r.top)) } }
+/// The monitor that a window beside all monitors is meant for
+fn headsFor(h: HWND) -> Option<HMONITOR> { g_aside.change(|all| all.get(&key(h)).copied()).filter(|o| !o.gaveUp && corner(h) == Some(o.at)).map(|o| o.to.0) }
+pub fn besideAll(r: &RECT, a: &MONITORINFO, from: HMONITOR) -> Option<(i32, i32)> {
+    let (w, h, m) = (r.right - r.left, r.bottom - r.top, a.rcMonitor);
+    let (x, y) = (r.left.min(m.right - w).max(m.left), r.top.min(m.bottom - h).max(m.top));
+    // Below and to the right first: there it can grow without coming into sight, as some do meanwhile.
+    [(x, m.bottom + 64), (m.right + 64, y), (x, m.top - h - (m.bottom - m.top)), (m.left - w - (m.right - m.left), y)].into_iter().find(|&(x, y)| unsafe {
+        let there = rc(x, y, x + w, y + h);
+        MonitorFromRect(&there, MONITOR_DEFAULTTONULL).0.is_null() && MonitorFromRect(&there, MONITOR_DEFAULTTONEAREST) == from
+    })
+}
+fn putAside(h: HWND, was: (i32, i32), at: (i32, i32), to: HMONITOR) {
+    let now = unsafe { GetTickCount64() };
+    let goes = g_aside.change(|all| {
+        if all.get(&key(h)).is_some_and(|o| o.gaveUp) { return false; }
+        all.insert(key(h), Aside { was, at, to: Sent(to), since: now, gaveUp: false });
+        true
+    });
+    if goes { jumpTo(h, at.0, at.1); }
+}
+/// After that long there it goes back to where it was; one that has left is forgotten
+fn asideEnds(h: HWND, after: u64) {
+    let Some(o) = g_aside.change(|all| all.get(&key(h)).copied()) else { return };
+    let now = unsafe { GetTickCount64() };
+    if corner(h) != Some(o.at) { if !o.gaveUp || now > o.since + 60000 { g_aside.change(|all| all.remove(&key(h))); } return; }
+    if after > 0 && !unsafe { IsWindowVisible(h) }.as_bool() { g_aside.change(|all| if let Some(o) = all.get_mut(&key(h)) { o.since = now; }); return; } // nobody misses it yet
+    if o.gaveUp || now < o.since + after { return; }
+    g_aside.change(|all| if let Some(o) = all.get_mut(&key(h)) { o.gaveUp = true; });
+    jumpTo(h, o.was.0, o.was.1);
+    let k = key(h);
+    logLater(move || format!("{} does not answer and stays where it was", baseName(&exeOf(windowOf(k)))));
+}
+/// Looked at now and then, so that no window stays there. all: also those that have just come, because RustyBar ends
+pub fn asideLook(all: bool) { for k in g_aside.change(|a| a.keys().copied().collect::<Vec<_>>()) { asideEnds(windowOf(k), if all { 0 } else { kAside }); } }
+/// Puts a window on another monitor this instant, also while its program is busy starting and hears nothing. Most calls that move the window of another
+/// program ask that program first. With SWP_NOSENDCHANGING and without a new size Windows moves the window and only then tells its program; the call
+/// comes back when that has listened, so it runs in a thread that nobody waits for. That thread then also corrects the size.
+/// False: it is there already, or cannot be moved.
+pub fn moveAtOnce(h: HWND, to: HMONITOR) -> bool {
+    let from = monitorOf(h);
+    let (Some(a), Some(b)) = (info(from), info(to)) else { return false };
+    let mut r = RECT::default();
+    unsafe { if from == to || IsIconic(h).as_bool() || GetWindowRect(h, &mut r).is_err() { return false; } }
+    let aside = if dpiOf(from) != dpiOf(to) && !isStretched(h) { besideAll(&r, &a, from) } else { None };
+    // While the program does not listen, it can put the window somewhere else, and that comes here again. Only the last time counts for its size and place.
+    static newest: Shared<(u64, BTreeMap<usize, u64>)> = Shared::new((0, BTreeMap::new()));
+    let mine = newest.change(|n| { n.0 += 1; n.1.insert(key(h), n.0); n.0 });
+    let it = (Sent(from), Sent(to), Sent(h), Sent(a), Sent(b), Sent(r));
+    let job = move || {
+        let (from, to, h, a, b, r) = (it.0.take(), it.1.take(), it.2.take(), it.3.take(), it.4.take(), it.5.take());
+        let n = if unsafe { IsZoomed(h) }.as_bool() { filling(&r, &a, &b, dpiOf(from), dpiOf(to)) } else { placeOn(&r, &a.rcWork, &b.rcWork, 96, 96, false) };
+        if let Some(p) = aside { putAside(h, (r.left, r.top), p, to); }
+        jumpTo(h, n.left, n.top);
+        if aside.is_some() { asideEnds(h, 0); }
+        let last = newest.change(|n| if n.1.get(&key(h)) == Some(&mine) { n.1.remove(&key(h)) } else { None }).is_some();
+        if last && unsafe { IsWindow(Some(h)) }.as_bool() && monitorOf(h) == to { settle(h, &r, &a, &b, dpiOf(from), dpiOf(to)); }
+    };
+    {
+        let mut m = moversNow();
+        if m.jobs.len() >= 8 { return false; }
+        m.jobs.push_back(Box::new(job));
+    }
+    g_moverWakes.notify_one();
+    moversReady();
+    true
+}
+/// Where a maximized window lies on b that filled a like r: its frame is outside the monitor
+fn filling(r: &RECT, a: &MONITORINFO, b: &MONITORINFO, dpiFrom: u32, dpiTo: u32) -> RECT {
+    let over = |v: i32| v.clamp(0, 32) * dpiTo as i32 / dpiFrom as i32;
+    let (o, w) = (a.rcWork, b.rcWork);
+    rc(w.left - over(o.left - r.left), w.top - over(o.top - r.top), w.right + over(r.right - o.right), w.bottom + over(r.bottom - o.bottom))
+}
+/// The rest for a window that was moved without its size: r is where it was
+fn settle(h: HWND, r: &RECT, a: &MONITORINFO, b: &MONITORINFO, dpiFrom: u32, dpiTo: u32) {
+    unsafe {
+        let mut now = RECT::default();
+        if IsIconic(h).as_bool() || GetWindowRect(h, &mut now).is_err() { return; }
+        let same = |x: &RECT, y: &RECT| (x.left - y.left).abs() < 3 && (x.top - y.top).abs() < 3 && (x.right - y.right).abs() < 3 && (x.bottom - y.bottom).abs() < 3;
+        if IsZoomed(h).as_bool() {
+            if isStretched(h) && dpiFrom != dpiTo { return; }
+            let n = filling(r, a, b, dpiFrom, dpiTo);
+            if !same(&now, &n) { putAcross(h, &n, &b.rcWork, false, SET_WINDOW_POS_FLAGS(0)); }
+            restores(h, b);
+            return;
+        }
+        if GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_THICKFRAME.0 == 0 { return; }
+        let n = placeOn(r, &a.rcWork, &b.rcWork, dpiFrom, dpiTo, true);
+        let grown = (now.right - now.left - (r.right - r.left)).abs() > 2 || (now.bottom - now.top - (r.bottom - r.top)).abs() > 2; // by itself, for the other scaling
+        if !grown && !same(&now, &n) { putAcross(h, &n, &b.rcWork, dpiFrom != dpiTo, SET_WINDOW_POS_FLAGS(0)); }
+    }
+}
+/// A maximized window that gets small again shall do so on the monitor where it is
+pub fn restores(h: HWND, b: &MONITORINFO) {
+    unsafe {
+        let mut wp = placement();
+        if !IsWindowVisible(h).as_bool() || !IsZoomed(h).as_bool() || GetWindowPlacement(h, &mut wp).is_err() { return; } // the call for it would show a hidden one
+        let from = MonitorFromRect(&wp.rcNormalPosition, MONITOR_DEFAULTTONEAREST);
+        let to = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
+        let Some(a) = info(from) else { return };
+        if from != to { restoresThere(h, &a, b, dpiOf(from), dpiOf(to), WINDOWPLACEMENT_FLAGS(0)); }
+    }
+}
+/// After a window was moved that could not be seen: what counts only for one that can. For one that is still on its way it comes when it arrives.
+pub fn settleShown(h: HWND) {
+    if headsFor(h).is_some() { return; }
+    if let Some(b) = info(unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) }) { let h = Sent(h); let b = Sent(b); std::thread::spawn(move || restores(h.take(), &b.take())); }
 }
 fn restoresThere(h: HWND, a: &MONITORINFO, b: &MONITORINFO, dpiFrom: u32, dpiTo: u32, flags: WINDOWPLACEMENT_FLAGS) -> bool {
     let mut wp = placement();
@@ -812,8 +954,7 @@ fn moveFilling(h: HWND, a: &MONITORINFO, b: &MONITORINFO, dpiFrom: u32, dpiTo: u
     unsafe {
         let (mut r, w) = (RECT::default(), b.rcWork);
         if !IsZoomed(h).as_bool() || isStretched(h) || GetWindowRect(h, &mut r).is_err() { return false; }
-        let over = |v: i32| v.clamp(0, 32) * dpiTo as i32 / dpiFrom as i32; // its frame lies outside the monitor
-        let n = rc(w.left - over(a.rcWork.left - r.left), w.top - over(a.rcWork.top - r.top), w.right + over(r.right - a.rcWork.right), w.bottom + over(r.bottom - a.rcWork.bottom));
+        let n = filling(&r, a, b, dpiFrom, dpiTo);
         if !putAcross(h, &n, &w, false, SET_WINDOW_POS_FLAGS(0)) { return false; }
         restoresThere(h, a, b, dpiFrom, dpiTo, WINDOWPLACEMENT_FLAGS(0)); // what came of it counts: Wine calls it failed when it was not
         let mut wp = placement();

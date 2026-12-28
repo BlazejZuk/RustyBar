@@ -49,12 +49,11 @@ fn refreshSoon() {
 unsafe extern "system" fn onEvent(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
     if obj != OBJID_WINDOW.0 || child != CHILDID_SELF as i32 || h.0.is_null() { return; }
     if ev != EVENT_OBJECT_DESTROY && GetAncestor(h, GA_ROOT) != h { return; }
-    if ev == EVENT_OBJECT_CREATE { launchMade(h); return; }
     if ev == EVENT_OBJECT_DESTROY { launchGone(h); }
-    if ev == EVENT_OBJECT_SHOW || ev == EVENT_OBJECT_UNCLOAKED { launchUnseen(h); launchOnShown(h); }
+    if ev == EVENT_OBJECT_SHOW || ev == EVENT_OBJECT_UNCLOAKED { launchOnShown(h); }
     if ev == EVENT_OBJECT_UNCLOAKED { launchStartShown(h); }
     if ev == EVENT_OBJECT_SHOW && className(h).isAt(0, 6, "Shell_") { barsTick(); } // Windows taskbar came back
-    if ev == EVENT_SYSTEM_FOREGROUND { launchOnForeground(h); launchUnseen(h); setFlash(h, false); barsFullscreen(); if isNotificationCentre(h) { notifySeen(); } panelTick(); }
+    if ev == EVENT_SYSTEM_FOREGROUND { launchOnForeground(h); setFlash(h, false); barsFullscreen(); if isNotificationCentre(h) { notifySeen(); } panelTick(); }
     if ev == EVENT_SYSTEM_MOVESIZEEND { launchForget(h); changeWin(h, |w| w.moved = GetTickCount64()); }
     // Most of these are menus, tooltips and parts of windows, which have no button.
     if ev == EVENT_OBJECT_NAMECHANGE || ev == EVENT_OBJECT_DESTROY || ev == EVENT_OBJECT_HIDE || ev == EVENT_OBJECT_CLOAKED { if findWin(h).is_none() { return; } }
@@ -100,6 +99,7 @@ unsafe fn tick() {
     // going through all windows is most of the work here
     let all = !g_calm.v() || { look.set(look.v().wrapping_add(1)); look.v() % 3 == 0 };
     if all { barsTick(); }
+    momentTell(); // rules and monitors of apps can have changed
     turn.set(turn.v().wrapping_add(1));
     if turn.v() % 4 == 0 { if keptAnyBusy() && keptFree() { barsSettingsAgain(); } barsPreviewCheck(); barsSync(); }
     if turn.v() % 60 == 0 { keptTidy(); } // it asks Explorer; a change of the monitors has a message of its own
@@ -280,9 +280,10 @@ pub fn wWinMain(inst: HINSTANCE, _: PWSTR) -> i32 { // main.rs calls it
         hook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND);
         hook(EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND);
         hook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND);
-        hook(EVENT_OBJECT_CREATE, EVENT_OBJECT_HIDE);
+        hook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE);
         hook(EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE);
         hook(EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED);
+        doorOpen();
         SetTimer(Some(main), T_TICK, 500, None);
         SetTimer(Some(main), T_FAST, 150, None);
         oldPicturesBring();
@@ -312,6 +313,7 @@ pub fn wWinMain(inst: HINSTANCE, _: PWSTR) -> i32 { // main.rs calls it
         }
         barsDestroy();
         trayDestroy();
+        asideLook(true);
         showWindowsTaskbars();
         logf!("exited");
         ExitProcess(0)

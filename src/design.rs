@@ -826,18 +826,20 @@ pub fn centreApps(d: &mut Design) { // everything on the left side moves to the 
 }
 
 // ---- monitors --------------------------------------------------------------------
-static g_ids: G<BTreeMap<WString, WString>> = G::new(BTreeMap::new()); // Windows needs long to answer, and it is asked every few seconds
-pub fn stableIdsForget() { g_ids.get().clear(); }
+static g_ids: std::sync::Mutex<(u64, BTreeMap<WString, WString>)> = std::sync::Mutex::new((0, BTreeMap::new())); // and since when. Windows needs long to answer, and it is asked every few seconds; the door (door.rs) asks too
+fn idsNow() -> std::sync::MutexGuard<'static, (u64, BTreeMap<WString, WString>)> { g_ids.lock().unwrap_or_else(|e| e.into_inner()) }
+pub fn stableIdsForget() { idsNow().1.clear(); }
 pub fn stableId(device: &WString) -> WString {
-    static since: G<u64> = G::new(0);
-    let tick = || unsafe { GetTickCount64() };
-    if tick() - since.v() > 15000 { since.set(tick()); g_ids.get().clear(); }
-    if let Some(it) = g_ids.get().get(device) { return it.clone(); }
+    {
+        let (mut ids, now) = (idsNow(), unsafe { GetTickCount64() });
+        if now - ids.0 > 15000 { *ids = (now, BTreeMap::new()); }
+        if let Some(it) = ids.1.get(device) { return it.clone(); }
+    }
     // \\.\DISPLAY1 can swap between restarts; the interface name follows the actual screen.
     let mut d = DISPLAY_DEVICEW { cb: std::mem::size_of::<DISPLAY_DEVICEW>() as u32, ..Default::default() };
     if unsafe { EnumDisplayDevicesW(&device.h(), 0, &mut d, 1 /* EDD_GET_DEVICE_INTERFACE_NAME */) }.as_bool() && d.DeviceID[0] != 0 {
         let id = WString::upTo0(&d.DeviceID);
-        g_ids.get().insert(device.clone(), id.clone());
+        idsNow().1.insert(device.clone(), id.clone());
         return id;
     }
     device.clone()

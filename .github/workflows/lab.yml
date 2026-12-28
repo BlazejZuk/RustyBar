@@ -1,0 +1,82 @@
+# Tries things on real Windows with two monitors, which Wine cannot show.
+name: Lab
+on:
+  push:
+    branches: [claude/project-thread-7598st]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_RELEASE_LTO: "off" # quicker to build
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: lab2-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.sha }}
+          restore-keys: lab2-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
+      - run: rustup toolchain install --no-self-update
+      - run: cargo build --release --bin RustyBar --example flash --example testapp --example probe
+      - shell: bash
+        run: |
+          cargo test --release --test quick --no-run
+          cp "$(find target/release -name 'quick-*.exe' -printf '%T@ %p\n' | sort -rn | head -1 | cut -d' ' -f2-)" target/release/examples/quick.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lab
+          path: |
+            target/release/RustyBar.exe
+            target/release/examples/flash.exe
+            target/release/examples/quick.exe
+            target/release/examples/testapp.exe
+            target/release/examples/probe.exe
+          retention-days: 1
+  try:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-11-arm]
+        set: [own, apps, bar, desktop]
+        screens: [""]
+        include:
+          - { os: windows-2025, set: own, screens: "-W 3840 -H 2160 -Scales 150,175" }
+          - { os: windows-2025, set: code, screens: "-W 3840 -H 2160 -Scales 150,175" }
+          - { os: windows-2025, set: files, screens: "-W 3840 -H 2160 -Scales 150,175" }
+          - { os: windows-11-arm, set: files, screens: "-W 3840 -H 2160 -Scales 150,175" }
+          - { os: windows-2025, set: desktop, screens: "-W 3840 -H 2160 -Scales 150,175" }
+          - { os: windows-2025, set: bar, screens: "-W 3840 -H 2160 -Scales 150,175", rules: "other=2" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with: { name: lab, path: lab }
+      - name: Two monitors
+        shell: powershell
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: ./test/windows/second.ps1 ${{ matrix.screens }}
+      - name: Quick tests with two monitors
+        if: matrix.set == 'desktop' || matrix.set == 'code'
+        continue-on-error: true
+        run: ./lab/examples/quick.exe --test-threads=1
+      - name: Flash
+        shell: powershell
+        run: ./test/windows/flash.ps1 -Set ${{ matrix.set }} -Bar ./lab/RustyBar.exe -Tools ./lab/examples ${{ matrix.rules && format('-Rules {0}', matrix.rules) }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures-${{ matrix.os }}-${{ matrix.set }}${{ matrix.screens && '-scaled' }}
+          path: ${{ runner.temp }}/shots
+          retention-days: 3

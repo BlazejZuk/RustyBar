@@ -55,7 +55,8 @@ pub fn dataDir() -> WString {
 }
 
 // The log holds program names and positions only, never window titles.
-pub fn logLine(msg: &str) { // logf writes through this: use the macro logf!
+pub fn logLine(msg: &str) { logLineOf(unsafe { GetLocalTime() }, msg); } // logf writes through this: use the macro logf!
+fn logLineOf(t: SYSTEMTIME, msg: &str) {
     static F: AtomicIsize = AtomicIsize::new(-1); // INVALID_HANDLE_VALUE; atomic because threads log too
     unsafe {
         let mut f = HANDLE(F.load(Relaxed) as *mut _);
@@ -68,7 +69,6 @@ pub fn logLine(msg: &str) { // logf writes through this: use the macro logf!
             f = match CreateFileW(&p, FILE_APPEND_DATA.0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_ALWAYS, FILE_FLAGS_AND_ATTRIBUTES(0), None) { Ok(f) => f, Err(_) => return };
             F.store(f.0 as isize, Relaxed);
         }
-        let t = GetLocalTime();
         let mut line = w(format!("{:02}-{:02} {:02}:{:02}:{:02}.{:03} ", t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds));
         line.0.extend(msg.encode_utf16().take(1023)); // the size of the buffer in C++; with the time it always fits into the 1099 of the line
         line += "\r\n";
@@ -77,6 +77,18 @@ pub fn logLine(msg: &str) { // logf writes through this: use the macro logf!
         let mut w = 0u32;
         if n > 0 { let _ = WriteFile(f, Some(&u8_[..n as usize]), Some(&mut w), None); }
     }
+}
+
+/// The same for whoever has no time to wait for the disk: it is written a moment later, with the time that it has now. what: makes the text, then
+pub fn logLater(what: impl FnOnce() -> String + Send + 'static) {
+    type Line = (SYSTEMTIME, Box<dyn FnOnce() -> String + Send>);
+    static TO: std::sync::OnceLock<std::sync::mpsc::Sender<Line>> = std::sync::OnceLock::new();
+    let to = TO.get_or_init(|| {
+        let (to, from) = std::sync::mpsc::channel::<Line>();
+        std::thread::spawn(move || for (t, what) in from { logLineOf(t, &what()); });
+        to
+    });
+    let _ = to.send((unsafe { GetLocalTime() }, Box::new(what)));
 }
 
 /// Says in the log where the program stopped, if an error of its own ends it. Only the place in the source: the text could hold anything
