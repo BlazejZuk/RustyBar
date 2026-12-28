@@ -252,6 +252,34 @@ fn aWindowThatIsNotShownYetMovesUnseen() {
     }
 }
 
+/// A new copy of an app has something to show if it was started with a file or the address of a page
+#[test]
+fn whatAnAppIsToShow() {
+    for (line, is) in [
+        (r#""C:\Program Files\Mozilla Firefox\firefox.exe" -osint -url "C:\Users\me\a paper.pdf""#, true), (r#"chrome.exe --single-argument https://example.org/"#, true),
+        (r#"code.exe notes.txt"#, true), (r#"reader.exe /n "\\server\share\a.pdf""#, true), (r#"browser.exe file:///C:/a.html"#, true),
+        (r#""C:\Program Files\Mozilla Firefox\firefox.exe""#, false), (r#"chrome.exe --profile-directory="Profile 1" --app-id=abc"#, false), (r#"games.exe steam://rungameid/570"#, false),
+        (r#"music.exe "" -x"#, false), ("", false),
+    ] { assert_eq!(shows(&w(line)), is, "{line}"); }
+}
+/// Which programs are new is told once for each, and only for those that have started since
+#[test]
+fn whichProgramsAreNew() {
+    ownFolder();
+    let mut s = Starts::default();
+    let start = || std::process::Command::new("cmd").args(["/c", "ping -n 3 127.0.0.1 >nul"]).spawn().unwrap();
+    let now = || unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+    let mut old = start();
+    std::thread::sleep(std::time::Duration::from_millis(1200));
+    let then = now() - 700;
+    s.since(then);
+    let mut new = start();
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let got: Vec<u32> = s.since(then).iter().map(|p| p.pid).collect();
+    assert!(got.contains(&new.id()) && !got.contains(&old.id()), "{got:?}, not {} but {}", old.id(), new.id());
+    assert!(!s.since(then).iter().any(|p| p.pid == new.id()), "it is told only once");
+    for p in [&mut old, &mut new] { p.kill().unwrap(); p.wait().unwrap(); }
+}
 /// A game, a slide show or the picture on which a screenshot tool lets one mark a part stays on the monitors that its program chose
 #[test]
 fn whatCoversAMonitorIsLeftAlone() {

@@ -42,10 +42,10 @@ jobs:
         os: [windows-2025]
         set: [twins]
         app: [firefox, chrome, edge, code]
-        with: ["", "-Bar ./lab/RustyBar.exe"]
+        with: ["-Bar ./lab/RustyBar.exe"]
         include:
-          - { os: windows-11-arm, set: twins, app: notepad, with: "" }
-          - { os: windows-11-arm, set: twins, app: firefox, with: "" }
+          - { os: windows-11-arm, set: twins, app: firefox, with: "-Bar ./lab/RustyBar.exe" }
+          - { os: windows-2025, set: twins, app: firefox, with: "-Bar ./lab/RustyBar.exe", screens: "-W 3840 -H 2160 -Scales 150,175", rules: "other=2" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -68,6 +68,6 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
-          name: pictures-${{ matrix.os }}-${{ matrix.app }}${{ matrix.with && '-bar' }}
+          name: pictures-${{ matrix.os }}-${{ matrix.app }}${{ matrix.screens && '-scaled' }}
           path: ${{ runner.temp }}/shots
           retention-days: 3

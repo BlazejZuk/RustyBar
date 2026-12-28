@@ -62,7 +62,7 @@ fn propString(ps: &IPropertyStore, k: &PROPERTYKEY) -> WString {
 fn windowProps(h: HWND) -> Option<IPropertyStore> { unsafe { SHGetPropertyStoreForWindow(h).ok() } }
 
 /// GetApplicationUserModelId, looked up because Wine, where the tests run, does not have it
-unsafe fn packagedId(p: HANDLE, len: &mut u32, buf: *mut u16) -> bool {
+pub unsafe fn packagedId(p: HANDLE, len: &mut u32, buf: *mut u16) -> bool {
     type Call = unsafe extern "system" fn(HANDLE, *mut u32, *mut u16) -> u32;
     static call: std::sync::OnceLock<Option<Call>> = std::sync::OnceLock::new(); // the thread that waits for Start asks as well
     let found = call.get_or_init(|| unsafe {

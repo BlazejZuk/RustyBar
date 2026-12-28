@@ -1,6 +1,6 @@
 # Opens real programs and files from a folder on the right monitor, after they were last on the left one, and tells whether they showed there first.
 #   flash.ps1 -Set own|code|files|apps|bar|desktop -Bar path: which ones (the last two from the bar and the desktop of the right monitor), and with which RustyBar (none: without)
-#   flash.ps1 -Set twins -App firefox|chrome|edge|code|notepad: with two windows of a program, one on each monitor. What is opened on the right one belongs into the window there
+#   flash.ps1 -Set twins -App firefox|chrome|edge|code: with two windows of a program, one on each monitor. What is opened on the right one belongs into the window there
 param([string]$Set = 'own', [string]$App = '', [string]$Bar = '', [string]$Rules = '', [string]$Tools = './lab/debug/examples')
 $ErrorActionPreference = 'Continue'; $ProgressPreference = 'SilentlyContinue' # downloads take ten times as long with it
 $flash = (Resolve-Path "$Tools/flash.exe").Path; $own = (Resolve-Path "$Tools/testapp.exe").Path
@@ -59,7 +59,7 @@ switch ($Set) {
 }
 if ($Set -eq 'twins') {
     $desk = [Environment]::GetFolderPath('Desktop'); Get-ChildItem $desk, 'C:\Users\Public\Desktop' -Filter *.lnk | Remove-Item -ErrorAction SilentlyContinue
-    $kind = if ($App -in 'code', 'notepad') { 'txt' } else { 'pdf' }
+    $kind = if ($App -eq 'code') { 'txt' } else { 'pdf' }
     $exe, $with, $new = switch ($App) {
         'firefox' {
             $f = "$env:ProgramFiles\Mozilla Firefox"; New-Item -ItemType Directory -Force "$f\distribution" | Out-Null
@@ -69,15 +69,13 @@ if ($Set -eq 'twins') {
         'chrome' { "$env:ProgramFiles\Google\Chrome\Application\chrome.exe", '--no-first-run --no-default-browser-check --user-data-dir=C:\chromedata', '--new-window' }
         'edge' { "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", '--no-first-run --user-data-dir=C:\edgedata', '--new-window' }
         'code' { getCode; 'C:\code\Code.exe', '--user-data-dir C:\codedata --disable-extensions --skip-welcome --skip-release-notes --disable-workspace-trust', '--new-window' }
-        'notepad' { 'notepad.exe', '', '' }
     }
     foreach ($i in 1..12) {
         if ($kind -eq 'pdf') { "%PDF-1.1`n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj`n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj`n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 300]>>endobj`ntrailer<</Root 1 0 R>>" | Set-Content "C:\lab\p$i-.pdf" } else { 'text' | Set-Content "C:\lab\p$i-.txt" }
         link "f$i" $exe "$with C:\lab\p$i-.$kind"; Copy-Item "C:\lab\f$i.lnk" $desk
     }
     'one' | Set-Content C:\lab\one.txt; 'two' | Set-Content C:\lab\two.txt
-    if ($App -eq 'notepad') { Start-Process $exe C:\lab\one.txt; Start-Sleep 5; Start-Process $exe; Start-Sleep 3 }
-    else { foreach ($n in 'one', 'two') { Start-Process $exe "$(if ($App -ne 'firefox') { $with }) $new C:\lab\$n.txt"; Start-Sleep $(if ($n -eq 'one') { 15 } else { 5 }) } }
+    foreach ($n in 'one', 'two') { Start-Process $exe "$(if ($App -ne 'firefox') { $with }) $new C:\lab\$n.txt"; Start-Sleep $(if ($n -eq 'one') { 15 } else { 5 }) }
 }
 shot "$Set-before"
 if ($Set -eq 'own') { & $flash open 'C:\lab\quick.lnk' click 1 3000 'without RustyBar' } # it has to show that something is seen there
@@ -97,7 +95,7 @@ if ($Bar) {
     }
 }
 if ($Set -eq 'twins') {
-    & $flash newest; $i = 0; $name = "$(Split-Path -Leaf $exe)".ToLower()
+    $i = 0; $name = "$(Split-Path -Leaf $exe)".ToLower()
     foreach ($r in 'click', 'enter', 'desktop', 'desktop min', 'click max', 'enter min', 'desktop') {
         $i++; $how, $state = -split $r; & $flash twins $name $(if ($how -eq 'desktop') { "$desk\f$i.lnk" } else { "C:\lab\f$i.lnk" }) $how 1 5000 "p$i-" "$App $r" "$state"; if ($i -lt 5) { shot "twins-$App-$i" }
     }

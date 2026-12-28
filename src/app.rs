@@ -264,6 +264,7 @@ pub fn wWinMain(inst: HINSTANCE, _: PWSTR) -> i32 { // main.rs calls it
         hook(EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE);
         hook(EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED);
         doorOpen();
+        whichOpen();
         SetTimer(Some(main), T_TICK, 500, None);
         SetTimer(Some(main), T_FAST, 150, None);
         oldPicturesBring();

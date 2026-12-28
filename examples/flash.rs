@@ -9,7 +9,6 @@
 //   flash twins APP.exe FILE by|enter|desktop|bar 1 6000 WORD NAME [normal|max|min]
 //     Two windows of that program are open already. One is put on each monitor, the left one is used last, and then FILE is opened on monitor 1.
 //     Tells in which of them it is (WORD comes into the title then) and whether one was moved. The last one: how the right window lies there before
-//   flash newest: how long it takes to ask Windows for new programs in several ways
 #![allow(non_snake_case, non_upper_case_globals, unused_must_use)]
 use std::collections::BTreeMap;
 use std::sync::{atomic::{AtomicBool, Ordering::SeqCst}, Arc, Mutex};
@@ -210,7 +209,6 @@ fn closeNew(old: &[HWND]) { unsafe { for _ in 0..3 {
 fn shell(file: &str) { let f = HSTRING::from(file); unsafe { ShellExecuteW(None, w!("open"), &f, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL); } }
 
 // ---- a program that is running gets something to open
-windows_core::link!("ntdll.dll" "system" fn NtGetNextProcess(p: HANDLE, access: u32, attributes: u32, flags: u32, next: *mut HANDLE) -> i32);
 windows_core::link!("ntdll.dll" "system" fn NtQueryInformationProcess(p: HANDLE, what: i32, info: *mut core::ffi::c_void, size: u32, got: *mut u32) -> i32);
 fn title(h: HWND) -> String { let mut t = [0u16; 300]; let n = unsafe { GetWindowTextW(h, &mut t) }; String::from_utf16_lossy(&t[..n as usize]) }
 fn programs() -> Vec<u32> { let (mut v, mut n) = (vec![0u32; 4096], 0u32); unsafe { windows::Win32::System::ProcessStatus::EnumProcesses(v.as_mut_ptr(), 16384, &mut n); } v.truncate(n as usize / 4); v }
@@ -228,13 +226,6 @@ fn about(pid: u32) -> Option<(String, i64, u32, String, HANDLE)> { unsafe {
     let mut c = vec![0usize; 4096]; let ok = NtQueryInformationProcess(p, 60, c.as_mut_ptr() as _, 32768, std::ptr::null_mut()) >= 0; // ProcessCommandLineInformation
     let line = if ok { let u = &*(c.as_ptr() as *const UNICODE_STRING); if u.Buffer.0.is_null() { String::new() } else { String::from_utf16_lossy(std::slice::from_raw_parts(u.Buffer.0, u.Length as usize / 2)) } } else { "?".into() };
     Some((name, born, i[5] as u32, line, p))
-} }
-fn newest() { unsafe {
-    let time = |what: &str, f: &dyn Fn() -> usize| { let mut all: Vec<i64> = vec![]; let mut n = 0; for _ in 0..200 { let t = now(); n = f(); all.push(now() - t); Sleep(2); } all.sort(); println!("{what}: {n} found, {} us in the middle, {} at most", all[100], all[199]); };
-    time("EnumProcesses", &|| programs().len());
-    time("the newest ones", &|| { let (mut p, mut n) = (HANDLE::default(), 0); for _ in 0..4 { let mut q = HANDLE::default(); if NtGetNextProcess(p, 0x1000, 0, 1, &mut q) < 0 { break; } n += 1; if !p.is_invalid() { CloseHandle(p); } p = q; } if !p.is_invalid() { CloseHandle(p); } n });
-    let mut p = HANDLE::default();
-    for _ in 0..4 { let mut q = HANDLE::default(); let r = NtGetNextProcess(p, 0x1000, 0, 1, &mut q); if r < 0 { println!("  {r:x}"); break; } let id = GetProcessId(q); println!("  {id} {:?}", about(id).map(|a| (a.0, (now() - a.1) / 1000))); p = q; }
 } }
 /// The windows of a program that a person would call windows
 fn windowsOf(app: &str) -> Vec<HWND> { tops().into_iter().filter(|&h| unsafe { IsWindowVisible(h) }.as_bool() && !cloaked(h) && (counts(h) || unsafe { IsIconic(h) }.as_bool()) && unsafe { GetWindowTextLengthW(h) } > 0 && program(h) == app).collect() }
@@ -258,6 +249,7 @@ fn twins(s: &[RECT], app: &str, file: &str, how: &str, ms: u32, word: &str, name
     if how == "click" || how == "enter" { front(f); Sleep(500); }
     let short = file.rsplit('\\').next().unwrap();
     let at = if how == "bar" { button(f, short) } else if how == "enter" { None } else { place(f, short) };
+    if let Some((x, y)) = at { uncovered(x, y); }
     if how != "enter" && at.is_none() { println!("{name}: the file is not there"); }
     let was = two.map(|h| (rect(h), on(&rect(h), s), IsIconic(h).as_bool()));
     let (stop, said) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(Vec::<(i64, String)>::new())));
@@ -374,7 +366,6 @@ fn main() { unsafe {
             closeNew(&all);
         }
         "twins" => twins(&s, &arg(2), &arg(3), &arg(4), arg(6).parse().unwrap_or(6000), &arg(7), &arg(8), &arg(9)),
-        "newest" => newest(),
-        _ => println!("flash open|teach|twins|newest, see its first lines"),
+        _ => println!("flash open|teach|twins, see its first lines"),
     }
 } }

@@ -13,7 +13,7 @@ pub use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub use crate::{access::*, apps::*, bar::*, boxes::*, calendar::*, canvas::*, clicks::*, config::*, copies::*, custom::*, design::*, designer::*, door::*, drop::*, effects::*, ending::*, files::*, follow::*, frames::*,
     jumplist::*, lang::*, launch::*, app::*, media::*, mixer::*, motion::*, notes::*, notify::*, oldname::*, own::*, panel::*, peek::*, pictures::*, places::*, popup::*, preview::*, render::*, rules::*,
-    shell::*, show::*, small::*, sound::*, status::*, tray::*, util::*};
+    shell::*, show::*, small::*, sound::*, status::*, tray::*, util::*, which::*};
 pub use crate::design_h::*;
 
 pub const APP_NAME: &str = "RustyBar";
