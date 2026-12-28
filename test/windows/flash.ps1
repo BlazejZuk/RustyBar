@@ -1,7 +1,7 @@
 # Opens real programs and files from a folder on the right monitor, after they were last on the left one, and tells whether they showed there first.
 #   flash.ps1 -Set code|files|own -Bar path: which ones, and with which RustyBar (none: without)
 param([string]$Set = 'own', [string]$Bar = '', [string]$Rules = '', [string]$Tools = './lab/debug/examples')
-$ErrorActionPreference = 'Continue'
+$ErrorActionPreference = 'Continue'; $ProgressPreference = 'SilentlyContinue' # downloads take ten times as long with it
 $flash = Resolve-Path "$Tools/flash.exe"; $own = Resolve-Path "$Tools/testapp.exe"
 $t = $env:RUNNER_TEMP; $shots = "$t\shots"; New-Item -ItemType Directory -Force $shots, 'C:\lab' | Out-Null
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing

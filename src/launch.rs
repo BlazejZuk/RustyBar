@@ -13,7 +13,7 @@ use windows::Win32::System::SystemInformation::{GetSystemTimeAsFileTime, GetTick
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentProcessId, GetCurrentThreadId, GetProcessId, GetProcessTimes, OpenProcess, WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION};
 use windows::Win32::UI::Controls::LVM_GETSELECTEDCOUNT;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetDoubleClickTime, SendInput, INPUT, INPUT_KEYBOARD, INPUT_MOUSE, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_APPS, VK_CONTROL, VK_DELETE, VK_ESCAPE, VK_F1, VK_F12, VK_LBUTTON, VK_LWIN, VK_MBUTTON, VK_MENU, VK_RBUTTON, VK_RETURN, VK_RWIN, VK_SHIFT, VK_SPACE, VK_XBUTTON1, VK_XBUTTON2};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetDoubleClickTime, SendInput, INPUT, INPUT_KEYBOARD, INPUT_MOUSE, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_APPS, VK_CONTROL, VK_DELETE, VK_ESCAPE, VK_F1, VK_F12, VK_LBUTTON, VK_LCONTROL, VK_LMENU, VK_LWIN, VK_MBUTTON, VK_MENU, VK_RBUTTON, VK_RCONTROL, VK_RETURN, VK_RMENU, VK_RWIN, VK_SHIFT, VK_SPACE, VK_XBUTTON1, VK_XBUTTON2};
 use windows::Win32::UI::Shell::{ApplicationActivationManager, IApplicationActivationManager, IShellItem, IShellItemArray, SHCreateItemFromParsingName, SHCreateShellItemArrayFromShellItem, FOLDERID_LocalAppData, SEE_MASK_HMONITOR, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
 
 const NO_WINDOW: HWND = HWND(std::ptr::null_mut());
@@ -805,17 +805,27 @@ pub fn launchDesktopTick() {
     g_looked.store(now, SeqCst);
     if state() != was { momentTell(); }
 }
+/// The keys that can open something, besides Enter. One that was down before does not count again: some stay down for as long as a game is played.
+fn keyPressed() -> bool {
+    static down: G<BTreeSet<u16>> = G::new(BTreeSet::new());
+    let mut any = false;
+    for k in [VK_SPACE, VK_LCONTROL, VK_RCONTROL, VK_LMENU, VK_RMENU, VK_LWIN, VK_RWIN, VK_APPS, VK_DELETE, VK_ESCAPE].into_iter().map(|k| k.0).chain(VK_F1.0..=VK_F12.0) {
+        let s = unsafe { GetAsyncKeyState(k as i32) };
+        let was = down.get().contains(&k);
+        any |= s != 0 && !was;
+        if s < 0 { down.get().insert(k); } else if was { down.get().remove(&k); }
+    }
+    any
+}
 /// Remembers where the person did something last. A key has no place: it is meant for the window in front.
 fn acted(press: bool, enter: bool) {
-    let key = enter || [VK_SPACE, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN, VK_APPS, VK_DELETE, VK_ESCAPE].into_iter().chain((VK_F1.0..=VK_F12.0).map(VIRTUAL_KEY)).any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } != 0); // those that can open something
-    if !press && !key { return; }
+    if !keyPressed() && !press && !enter { return; }
     let f = unsafe { GetForegroundWindow() };
+    if !hasTitleBar(f) && fills(f) && isAppWindow(f, false) && (!press || withMouse() == monitorOf(f)) { return; } // a game: what comes meanwhile comes by itself
     let mon = if press || !isAppWindow(f, false) { withMouse() } else { monitorOf(f) };
-    let at = ticks();
     let mut all = g_acts.get();
-    if let Some(l) = all.last_mut() { if !press && l.mon == mon && at < l.at + 1000 { l.at = at; return; } } // it is held
     if all.len() >= 24 { all.remove(0); }
-    all.push(Act { at, mon });
+    all.push(Act { at: ticks(), mon });
 }
 pub static g_looked: AtomicU64 = AtomicU64::new(0); // when it did that last
 fn lookAround() {
@@ -828,7 +838,7 @@ fn lookAround() {
     was.set(down);
     static entered: G<bool> = G::new(false);
     let enter = unsafe { GetAsyncKeyState(VK_RETURN.0 as i32) } as u16;
-    acted(press, enter != 0);
+    acted(press, enter != 0 && !entered.v());
     if enter != 0 && !entered.v() {
         let f = unsafe { GetForegroundWindow() };
         if isFolder(f) { iconUsed(monitorOf(f), f); }
