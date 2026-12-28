@@ -1,0 +1,40 @@
+# What is opened from a folder, on real Windows with two monitors: as it is in 0.26, and with the work on the flash.
+name: Folder
+on:
+  push:
+    branches: [claude/approach-audit]
+    paths: ['.github/workflows/folder.yml']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+jobs:
+  folder:
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [claude/project-thread-8hd0wf, claude/project-thread-7598st]
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: "${{ matrix.ref }}", path: other }
+      - run: rustup toolchain install --no-self-update
+      - working-directory: other
+        run: |
+          cargo build --release --bin RustyBar --example testapp --example probe --example jumplists --example extras --example own --example looks --example pictures --example clicks
+          copy target\release\RustyBar.exe ..
+          copy target\release\examples\*.exe ..\test
+          copy test\folder.sh ..\test\folder.sh
+      - shell: powershell
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: ./test/windows/prepare.ps1
+      - shell: bash
+        run: |
+          set +e
+          sed -i 's/^check() {/check() { date +%H:%M:%S.%3N;/' test/helpers.sh
+          sed -i 's/^rm -f "$CFG\/log.txt"; settings/settings/' test/folder.sh
+          timeout 700 bash test/folder.sh 2>&1 | grep -av "^12-"
+          echo LOG; tail -c 60000 "$APPDATA/RustyBar/log.txt"; true
