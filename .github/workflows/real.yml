@@ -49,18 +49,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [run, fullback]
+        what: [run, files, fullback]
         version: [leaner, now]
         again: [1, 2, 3]
-        include: # as it is in 0.26, to tell what is new
-          - { what: files, version: now }
-          - { what: crash, version: now }
-          - { what: settings, version: now }
-          - { what: pages, version: now }
-          - { what: clicks, version: now }
-          - { what: small, version: now }
-          - { what: calm, version: now }
-          - { what: help, version: now }
     runs-on: windows-2025
     timeout-minutes: 12
     steps:

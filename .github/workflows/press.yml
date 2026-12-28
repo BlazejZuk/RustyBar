@@ -1,0 +1,25 @@
+# How reliably a program notices a mouse button that is pressed somewhere else.
+name: Press
+on:
+  push:
+    branches: [claude/approach-audit]
+    paths: ['.github/workflows/press.yml', 'examples/press.rs', 'test/windows/press.ps1']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+jobs:
+  press:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install --no-self-update
+      - run: cargo build --release --example press
+      - shell: powershell
+        run: ./test/windows/press.ps1

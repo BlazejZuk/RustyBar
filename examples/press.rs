@@ -1,0 +1,55 @@
+// How a program notices that a mouse button was pressed somewhere else, and what that costs. For machines that are thrown away afterwards.
+//   press send <n>             clicks n times where the pointer is, each 30 to 110 ms long
+//   press move <seconds>       moves the mouse all the time, about a thousand times a second
+//   press look <seconds> <ms>  asks every so many ms, as RustyBar does (GetAsyncKeyState), and counts the presses
+//   press two <seconds> <ms>   the same, while another part of the program asks as well, every 40 ms
+//   press raw <seconds>        has Windows tell it (raw input)
+//   press hook <seconds>       has Windows ask it (WH_MOUSE_LL)
+#![allow(non_snake_case, non_upper_case_globals)]
+use rb::common::*;
+use std::mem::size_of;
+use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+use windows::core::w as wz;
+use windows::Win32::System::SystemInformation::GetTickCount64;
+use windows::Win32::System::Threading::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Input::*;
+static s_downs: AtomicU32 = AtomicU32::new(0);
+static s_all: AtomicU32 = AtomicU32::new(0);
+unsafe fn mouse(f: MOUSE_EVENT_FLAGS, x: i32) { let mut i = INPUT { r#type: INPUT_MOUSE, ..Default::default() }; i.Anonymous.mi = MOUSEINPUT { dwFlags: f, dx: x, ..Default::default() }; SendInput(&[i], size_of::<INPUT>() as i32); }
+unsafe fn used() -> f64 { let mut t = [FILETIME::default(); 4]; let [a, b, c, d] = &mut t; let _ = GetProcessTimes(GetCurrentProcess(), a, b, c, d); [t[2], t[3]].iter().map(|f| ((f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64) as f64 / 1e4).sum() }
+unsafe extern "system" fn rawProc(h: HWND, m: u32, wp: WPARAM, l: LPARAM) -> LRESULT {
+    if m == WM_INPUT {
+        let (mut r, mut n) = (RAWINPUT::default(), size_of::<RAWINPUT>() as u32);
+        GetRawInputData(HRAWINPUT(l.0 as *mut _), RID_INPUT, Some(&mut r as *mut _ as *mut _), &mut n, size_of::<RAWINPUTHEADER>() as u32);
+        s_all.fetch_add(1, SeqCst);
+        if r.header.dwType == RIM_TYPEMOUSE.0 && r.data.mouse.Anonymous.Anonymous.usButtonFlags as u32 & 1 != 0 { s_downs.fetch_add(1, SeqCst); }
+    }
+    DefWindowProcW(h, m, wp, l)
+}
+unsafe extern "system" fn hookProc(n: i32, wp: WPARAM, l: LPARAM) -> LRESULT { s_all.fetch_add(1, SeqCst); if wp.0 as u32 == WM_LBUTTONDOWN { s_downs.fetch_add(1, SeqCst); } CallNextHookEx(None, n, wp, l) }
+unsafe fn until(end: u64) { SetTimer(None, 0, 200, None); let mut m = MSG::default(); while GetTickCount64() < end && GetMessageW(&mut m, None, 0, 0).as_bool() { DispatchMessageW(&m); } }
+fn main() { unsafe {
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    let n = |i: usize| a.get(i).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+    let end = GetTickCount64() + n(1) * 1000;
+    let ask = || GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16;
+    match a[0].as_str() {
+        "send" => { for i in 0..n(1) { mouse(MOUSEEVENTF_LEFTDOWN, 0); Sleep((30 + i * 37 % 81) as u32); mouse(MOUSEEVENTF_LEFTUP, 0); Sleep((250 + i * 53 % 170) as u32); } println!("pressed {} times", n(1)); return; }
+        "move" => { let mut i = 0; while GetTickCount64() < end { mouse(MOUSEEVENTF_MOVE, if i % 2 == 0 { 1 } else { -1 }); i += 1; let t = std::time::Instant::now(); while t.elapsed().as_micros() < 900 { std::hint::spin_loop(); } } println!("moved {i} times"); return; }
+        "look" | "two" => {
+            if a[0] == "two" { std::thread::spawn(move || while GetTickCount64() < end { GetAsyncKeyState(VK_LBUTTON.0 as i32); Sleep(40); }); }
+            let mut was = false;
+            while GetTickCount64() < end { let s = ask(); let down = s & 0x8000 != 0; if !was && (down || s & 1 != 0) { s_downs.fetch_add(1, SeqCst); } was = down; s_all.fetch_add(1, SeqCst); Sleep(n(2) as u32); }
+        }
+        "raw" => {
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(rawProc), lpszClassName: wz!("PressRaw"), ..Default::default() });
+            let h = CreateWindowExW(WINDOW_EX_STYLE(0), wz!("PressRaw"), wz!(""), WINDOW_STYLE(0), 0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None).unwrap();
+            RegisterRawInputDevices(&[RAWINPUTDEVICE { usUsagePage: 1, usUsage: 2, dwFlags: RIDEV_INPUTSINK, hwndTarget: h }], size_of::<RAWINPUTDEVICE>() as u32).unwrap();
+            until(end);
+        }
+        "hook" => { SetWindowsHookExW(WH_MOUSE_LL, Some(hookProc), None, 0).unwrap(); until(end); }
+        _ => {}
+    }
+    println!("  {}: noticed {} presses, {} calls, {:.0} ms of processor time", a.join(" "), s_downs.load(SeqCst), s_all.load(SeqCst), used());
+} }
