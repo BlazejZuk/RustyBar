@@ -1,8 +1,6 @@
 # Tries things on real Windows with two monitors, which Wine cannot show.
 name: Lab
 on:
-  push:
-    branches: [claude/project-thread-7598st]
   workflow_dispatch: # by hand: Actions > Lab > Run workflow
 permissions:
   contents: read
@@ -39,14 +37,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025]
-        set: [twins]
-        app: [firefox, chrome, edge, code]
-        screens: ["-W 3840 -H 2160 -Scales 150,175"]
+        os: [windows-2025, windows-11-arm]
+        set: [own, apps, bar, desktop]
+        screens: [""]
         include:
-          - { os: windows-11-arm, set: files, screens: "-W 3840 -H 2160 -Scales 150,175" }
-          - { os: windows-2025, set: files, screens: "-W 3840 -H 2160 -Scales 150,175" }
           - { os: windows-2025, set: own, screens: "-W 3840 -H 2160 -Scales 150,175" }
+          - { os: windows-2025, set: code, screens: "-W 3840 -H 2160 -Scales 150,175" }
+          - { os: windows-2025, set: files, screens: "-W 3840 -H 2160 -Scales 150,175" }
+          - { os: windows-11-arm, set: files, screens: "-W 3840 -H 2160 -Scales 150,175" }
+          - { os: windows-2025, set: desktop, screens: "-W 3840 -H 2160 -Scales 150,175" }
+          - { os: windows-2025, set: bar, screens: "-W 3840 -H 2160 -Scales 150,175", rules: "other=2" }
+          - { os: windows-2025, set: twins, app: firefox }
+          - { os: windows-2025, set: twins, app: chrome }
+          - { os: windows-2025, set: twins, app: edge, screens: "-W 3840 -H 2160 -Scales 150,175" }
+          - { os: windows-2025, set: twins, app: code, screens: "-W 3840 -H 2160 -Scales 150,175", rules: "other=2" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
