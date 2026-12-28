@@ -2,8 +2,6 @@
 name: Lab
 on:
   workflow_dispatch: # by hand: Actions > Lab > Run workflow
-  push:
-    branches: [claude/project-thread-7598st]
 permissions:
   contents: read
 env:
