@@ -392,6 +392,7 @@ pub fn barsFrame() {
     g_soon.set(pause <= 0.0);
     frameNext(if g_soon.v() { barsPace() } else { pause });
 }
+pub fn barsDark() -> bool { g_dark.v() } // the screens are off
 pub fn barsRest(on: bool) {
     g_dark.set(on);
     statusRest(on);

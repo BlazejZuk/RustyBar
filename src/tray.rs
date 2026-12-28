@@ -77,7 +77,7 @@ impl Known { fn is(&self, h: HWND, id: u32, g: &GUID) -> bool { sameIcon((self.h
 static s_known: Mutex<Vec<Sent<Known>>> = Mutex::new(Vec::new());
 fn known() -> MutexGuard<'static, Vec<Sent<Known>>> { s_known.lock().unwrap_or_else(|e| e.into_inner()) } // for a moment only: nothing that waits is called with it
 enum News {
-    Icon { m: IconMsg, picture: BitmapPtr }, // picture: made while the program waits, since the icon is only sure to be there that long
+    Icon { m: Box<IconMsg>, picture: BitmapPtr }, // picture: made while the program waits, since the icon is only sure to be there that long
     Button { window: HWND, what: u32, value: i32, picture: BitmapPtr }, // badge and progress of a window
 }
 static s_news: Mutex<Vec<Sent<News>>> = Mutex::new(Vec::new());
@@ -303,7 +303,7 @@ unsafe extern "system" fn hostProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let ours = knownChange(&m, r);
             if ours {
                 let picture = if m.message != NIM_DELETE.0 && m.uFlags & NIF_ICON.0 != 0 && m.hIcon != 0 { iconToBitmap(HICON(handle32(m.hIcon).0)) } else { None };
-                tellBars(News::Icon { m, picture });
+                tellBars(News::Icon { m: Box::new(m), picture });
             }
             return LRESULT((ours || r) as isize);
         }
@@ -318,6 +318,7 @@ unsafe extern "system" fn hostProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         }
     }
     if msg == WM_COPYDATA || msg == WM_ACTIVATEAPP || msg == WM_COMMAND || msg >= WM_USER { return forward(msg, wp, lp, h); }
+    if msg == WM_TIMER && wp.0 == T_HIDES { s_hides.store(windowsTaskbarAutoHides(), SeqCst); return LRESULT(0); }
     if msg == WM_WINDOWPOSCHANGING { (*(lp.0 as *mut WINDOWPOS)).flags.0 &= !SWP_SHOWWINDOW.0; }
     DefWindowProcW(h, msg, wp, lp)
 }
@@ -375,6 +376,10 @@ unsafe fn hostWindows(inst: HINSTANCE) -> windows::core::Result<(HWND, HWND)> {
     let _ = SetPropW(host, lit!("TaskbandHWND"), Some(HANDLE(band.0)));
     Ok((host, band))
 }
+const T_HIDES: usize = 1;
+static s_hides: AtomicBool = AtomicBool::new(false);
+/// Whether Windows' own taskbar hides itself, as it was 2 seconds ago at most. Only Explorer knows, so the thread of the host asks for it.
+pub fn trayHides() -> bool { if g_host.v().0.is_null() { windowsTaskbarAutoHides() } else { s_hides.load(SeqCst) } }
 static s_ending: AtomicBool = AtomicBool::new(false);
 static s_thread: AtomicU32 = AtomicU32::new(0); // of the host, 0 once its windows are gone
 pub fn trayInit(inst: HINSTANCE) {
@@ -387,6 +392,8 @@ pub fn trayInit(inst: HINSTANCE) {
             Err(e) => { logf!("tray host failed: {}", WIN32_ERROR::from_error(&e).map_or(0, |e| e.0)); return; }
         };
         s_thread.store(GetCurrentThreadId(), SeqCst);
+        s_hides.store(windowsTaskbarAutoHides(), SeqCst);
+        SetTimer(Some(host), T_HIDES, 2000, None);
         g_host.set(host);
         let _ = made.try_send(());
         let mut m = MSG::default();

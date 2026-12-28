@@ -675,7 +675,7 @@ fn wanted() -> Vec<Spec> {
         if s.d.none != 0 { s.d.autoHide = 1; } // for everything else it is a bar that hides itself and never comes out
     }
     let bars = windowsTaskbars();
-    let autoHide = windowsTaskbarAutoHides();
+    let autoHide = trayHides();
     for s in v.iter_mut() {
         let m = s.monRc;
         let mut thick = mulDiv(s.d.height, s.dpi as i32, 96);

@@ -7,6 +7,7 @@ use windows::Win32::System::Ole::OleInitialize;
 use windows::Win32::System::Power::RegisterPowerSettingNotification;
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount, GetTickCount64};
 use windows::Win32::System::Threading::{CreateMutexW, ExitProcess, GetCurrentProcess, GetCurrentThread, GetProcessTimes, GetThreadTimes};
+use windows::Win32::System::WindowsProgramming::QueryUnbiasedInterruptTime;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Controls::{InitCommonControlsEx, ICC_BAR_CLASSES, INITCOMMONCONTROLSEX};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, RegisterHotKey, LASTINPUTINFO, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT};
@@ -75,6 +76,21 @@ fn pace(h: HWND) {
         if barsHide() { SetTimer(Some(h), T_EDGE, if g_calm.v() { 100 } else { 15 }, None); }
     }
 }
+// Whatever holds the bars up shows as a gap between two looks of the fast timer, which goes on inside a menu too. The log tells of it on every PC, because
+// some of it happens only now and then: a program that hangs, a drive that is away. The time that the PC slept does not count.
+static g_longest: G<(f64, u32)> = G::new((0.0, 0)); // the message that took longest since the last look, in seconds
+fn stoodStill() {
+    static last: G<u64> = G::new(0);
+    static told: G<i32> = G::new(0);
+    let mut now = 0u64;
+    unsafe { let _ = QueryUnbiasedInterruptTime(&mut now); }
+    let was = last.put(now);
+    let gap = now.saturating_sub(was) as f64 / 1e7;
+    let (took, msg) = g_longest.put((0.0, 0));
+    if was == 0 || gap < 1.5 || told.v() >= 30 || barsDark() { return; }
+    told.set(told.v() + 1);
+    logf!("the bars stood still for {:.1} s, {:.1} of it with message {:04x}", gap, min(took, gap), msg);
+}
 pub fn rebuildSoon(ms: u32) { unsafe { SetTimer(Some(g_mainWnd.v()), T_REBUILD, ms, None); } }
 pub fn paceCheck() { if g_calm.v() { pace(g_mainWnd.v()); } }
 
@@ -126,6 +142,7 @@ unsafe extern "system" fn mainProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             if wp == T_REFRESH { let _ = KillTimer(Some(h), wp); g_refreshAsked.set(false); g_refreshed.set(GetTickCount64()); refreshWindows(); barsWindows(); barsRepaint(); }
             else if wp == T_TICK { tick(); }
             else if wp == T_FAST {
+                stoodStill();
                 static front: G<HWND> = G::new(HWND(std::ptr::null_mut())); // not every change of the window in front comes with an event
                 let fg = GetForegroundWindow();
                 if fg != front.v() { front.set(fg); refreshSoon(); }
@@ -274,11 +291,13 @@ pub fn wWinMain(inst: HINSTANCE, _: PWSTR) -> i32 { // main.rs calls it
         let mut took: BTreeMap<u32, Took> = BTreeMap::new(); // by message; timers of the main window by their number
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).0 > 0 {
-            let start = if trace { seconds() } else { 0.0 };
+            let start = seconds();
             let _ = TranslateMessage(&m);
             DispatchMessageW(&m);
-            if trace { took.entry(if m.message == WM_TIMER && m.hwnd == g_mainWnd.v() { m.wParam.0 as u32 } else { m.message }).or_insert_with(Took::new).add(seconds() - start); }
-            if trace && seconds() - start > 0.01 { logf!("slow: message {:04x} ({}) took {:.0} ms", m.message, (m.wParam.0 & 0xFFFF) as i32, (seconds() - start) * 1000.0); }
+            let passed = seconds() - start;
+            if passed > g_longest.v().0 { g_longest.set((passed, m.message)); }
+            if trace { took.entry(if m.message == WM_TIMER && m.hwnd == g_mainWnd.v() { m.wParam.0 as u32 } else { m.message }).or_insert_with(Took::new).add(passed); }
+            if trace && passed > 0.01 { logf!("slow: message {:04x} ({}) took {:.0} ms", m.message, (m.wParam.0 & 0xFFFF) as i32, passed * 1000.0); }
         }
         for k in hooks { let _ = UnhookWinEvent(k); }
         if trace { // where the time went
