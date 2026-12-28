@@ -12,9 +12,9 @@ use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVE
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetLastInputInfo, LASTINPUTINFO, VIRTUAL_KEY, VK_LBUTTON, VK_LWIN, VK_RWIN};
 
 /// A new window. until: how long it is kept on its monitor; shown: when it was seen first, 0: not yet; thread: the one that made it;
-/// asked: when it was told to move and has not done so yet
+/// asked: when it was told to move and has not done so yet, and where it was then
 #[derive(Clone, Copy)]
-struct Guest { home: Home, until: u64, shown: u64, moves: u32, unseen: bool, thread: u32, asked: Option<Instant> }
+struct Guest { home: Home, until: u64, shown: u64, moves: u32, unseen: bool, thread: u32, asked: Option<(Instant, Option<(i32, i32)>)> }
 static g_guests: G<BTreeMap<usize, Guest>> = G::new(BTreeMap::new());
 static g_ears: G<BTreeMap<u32, HWINEVENTHOOK>> = G::new(BTreeMap::new()); // threads of whose windows we hear when they move: all windows together would be far too many
 static g_game: G<bool> = G::new(false); // a full screen is in front: what comes meanwhile is not due to a click, and it needs all the time there is
@@ -97,13 +97,14 @@ fn keep(h: HWND, mut g: Guest, since: Instant) {
         if g.unseen { settleShown(h); }
     }
     // Some would fight for their place for ever
-    let waits = g.asked.is_some_and(|t| t.elapsed() < Duration::from_millis(50));
+    let waits = g.asked.is_some_and(|(t, at)| t.elapsed() < Duration::from_millis(50) && at == corner(h));
+    let at = corner(h);
     if g.moves < 12 && !waits && !unsafe { IsIconic(h) }.as_bool() && monitorOf(h) != g.home.mon && !(seen && !hasTitleBar(h) && fills(h)) && moveAtOnce(h, g.home.mon) {
         g.moves += 1;
         if !seen { g.unseen = true; }
         let asked = since.elapsed();
         while monitorOf(h) != g.home.mon && since.elapsed() < asked + Duration::from_millis(1) { unsafe { let _ = SwitchToThread(); } } // the next event is not to find it where it was
-        g.asked = (monitorOf(h) != g.home.mon).then(Instant::now);
+        g.asked = (monitorOf(h) != g.home.mon).then(|| (Instant::now(), at));
         let (took, late, k) = (since.elapsed().as_micros(), now - g.shown, key(h));
         logLater(move || format!("moved {} {}, in {took} us ({} to decide)", baseName(&exeOf(windowOf(k))), if seen { format!("at once, {late} ms after it was shown") } else { "before it is shown".into() }, asked.as_micros()));
     }

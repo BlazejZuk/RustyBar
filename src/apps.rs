@@ -787,13 +787,14 @@ fn jumpTo(h: HWND, x: i32, y: i32) { unsafe { let _ = SetWindowPos(h, None, x, y
 struct Aside { was: (i32, i32), at: (i32, i32), to: Sent<HMONITOR>, since: u64, gaveUp: bool }
 static g_aside: Shared<BTreeMap<usize, Aside>> = Shared::new(BTreeMap::new());
 const kAside: u64 = 2000; // then it is better seen on the wrong monitor than not at all
-fn corner(h: HWND) -> Option<(i32, i32)> { let mut r = RECT::default(); unsafe { GetWindowRect(h, &mut r).is_ok().then_some((r.left, r.top)) } }
+pub fn corner(h: HWND) -> Option<(i32, i32)> { let mut r = RECT::default(); unsafe { GetWindowRect(h, &mut r).is_ok().then_some((r.left, r.top)) } }
 /// The monitor that a window beside all monitors is meant for
 fn headsFor(h: HWND) -> Option<HMONITOR> { g_aside.change(|all| all.get(&key(h)).copied()).filter(|o| !o.gaveUp && corner(h) == Some(o.at)).map(|o| o.to.0) }
-fn besideAll(r: &RECT, a: &MONITORINFO, from: HMONITOR) -> Option<(i32, i32)> {
+pub fn besideAll(r: &RECT, a: &MONITORINFO, from: HMONITOR) -> Option<(i32, i32)> {
     let (w, h, m) = (r.right - r.left, r.bottom - r.top, a.rcMonitor);
     let (x, y) = (r.left.min(m.right - w).max(m.left), r.top.min(m.bottom - h).max(m.top));
-    [(x, m.top - h - 64), (x, m.bottom + 64), (m.left - w - 64, y), (m.right + 64, y)].into_iter().find(|&(x, y)| unsafe {
+    // Below and to the right first: there it can grow without coming into sight, as some do meanwhile.
+    [(x, m.bottom + 64), (m.right + 64, y), (x, m.top - h - (m.bottom - m.top)), (m.left - w - (m.right - m.left), y)].into_iter().find(|&(x, y)| unsafe {
         let there = rc(x, y, x + w, y + h);
         MonitorFromRect(&there, MONITOR_DEFAULTTONULL).0.is_null() && MonitorFromRect(&there, MONITOR_DEFAULTTONEAREST) == from
     })
@@ -812,6 +813,7 @@ fn asideEnds(h: HWND, after: u64) {
     let Some(o) = g_aside.change(|all| all.get(&key(h)).copied()) else { return };
     let now = unsafe { GetTickCount64() };
     if corner(h) != Some(o.at) { if !o.gaveUp || now > o.since + 60000 { g_aside.change(|all| all.remove(&key(h))); } return; }
+    if after > 0 && !unsafe { IsWindowVisible(h) }.as_bool() { g_aside.change(|all| if let Some(o) = all.get_mut(&key(h)) { o.since = now; }); return; } // nobody misses it yet
     if o.gaveUp || now < o.since + after { return; }
     g_aside.change(|all| if let Some(o) = all.get_mut(&key(h)) { o.gaveUp = true; });
     jumpTo(h, o.was.0, o.was.1);

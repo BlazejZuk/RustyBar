@@ -252,6 +252,26 @@ fn aWindowThatIsNotShownYetMovesUnseen() {
     }
 }
 
+/// Where a window waits that is on its way: out of sight, also when it grows, and still counted to its monitor
+#[test]
+fn aWindowOnItsWayCannotBeSeen() {
+    unsafe extern "system" fn one(m: HMONITOR, _: HDC, _: *mut RECT, l: LPARAM) -> windows::core::BOOL { (*(l.0 as *mut Vec<HMONITOR>)).push(m); true.into() }
+    unsafe {
+        let mut all: Vec<HMONITOR> = Vec::new();
+        let _ = EnumDisplayMonitors(None, None, Some(one), LPARAM(&mut all as *mut _ as isize));
+        for m in all {
+            let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            assert!(GetMonitorInfoW(m, &mut mi).as_bool());
+            let (l, t, r, b) = (mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right, mi.rcMonitor.bottom);
+            for window in [rc(l + 50, t + 50, l + 500, t + 400), rc(l - 8, t - 8, r + 8, b + 8), rc(r - 100, b - 100, r + 400, b + 300)] {
+                let (x, y) = besideAll(&window, &mi, m).expect("no place for it");
+                let there = rc(x, y, x + (window.right - window.left) * 3 / 2, y + (window.bottom - window.top) * 3 / 2);
+                assert!(MonitorFromRect(&there, MONITOR_DEFAULTTONULL).0.is_null(), "it can be seen");
+                assert_eq!(MonitorFromRect(&rc(x, y, x + window.right - window.left, y + window.bottom - window.top), MONITOR_DEFAULTTONEAREST), m);
+            }
+        }
+    }
+}
 /// Needs two monitors, best with different scaling, and real Windows: in Wine every move waits for the program. While a program is busy, its window leaves
 /// the wrong monitor all the same; it is on the other one as soon as the program listens, and not lost if that takes too long.
 #[test]
