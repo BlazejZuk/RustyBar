@@ -886,6 +886,14 @@ pub fn lookFor(new: HWND, keys: bool) {
     lap("rest"); // DEBUG
     wasNotThere(new);
 }
+/// Only the mouse and Enter, without a new window
+pub fn lookQuick() {
+    let Some(p) = momentLast() else { return };
+    let open = || p.windows.iter().filter(|w| unsafe { IsWindowVisible(w.0) }.as_bool()).map(|w| key(w.0)).collect();
+    lookAround(p.fronts, &|h| p.known.contains(&key(h)), &open, false);
+}
+/// Whether what is in front opens things at a click or Enter: a folder, the desktop, or another window of Explorer
+pub fn opensThings(f: HWND) -> bool { let c = className(f); isFolder(f) || c == "Progman" || c == "WorkerW" || isExplorers(&exeOf(f)) }
 fn wasNotThere(new: HWND) {
     g_startBefore.change(|s| s.remove(&key(new)));
     g_iconBefore.change(|s| s.remove(&key(new)));

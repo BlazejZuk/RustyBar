@@ -9,7 +9,7 @@ use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::{CreateWaitableTimerExW, GetCurrentThread, SetThreadPriority, SetWaitableTimer, SwitchToThread, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, INFINITE, THREAD_PRIORITY_TIME_CRITICAL, TIMER_ALL_ACCESS};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VIRTUAL_KEY, VK_LBUTTON, VK_LWIN, VK_RWIN};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetLastInputInfo, LASTINPUTINFO, VIRTUAL_KEY, VK_LBUTTON, VK_LWIN, VK_RWIN};
 
 /// A new window. until: how long it is kept on its monitor; shown: when it was seen first, 0: not yet; thread: the one that made it;
 /// asked: when it was told to move and has not done so yet
@@ -17,8 +17,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VIRTUAL_KEY,
 struct Guest { home: Home, until: u64, shown: u64, moves: u32, unseen: bool, thread: u32, asked: Option<Instant> }
 static g_guests: G<BTreeMap<usize, Guest>> = G::new(BTreeMap::new());
 static g_ears: G<BTreeMap<u32, HWINEVENTHOOK>> = G::new(BTreeMap::new()); // threads of whose windows we hear when they move: all windows together would be far too many
+static g_opens: G<bool> = G::new(false); // what is in front opens things
 static g_said: std::sync::Mutex<BTreeMap<usize, Sent<Home>>> = std::sync::Mutex::new(BTreeMap::new()); // where they go, for the bars
 
+const kLook: (u32, u32) = (10, 60); // ms between two looks at the mouse and at Enter while something is in front that opens things, and when nobody did anything for three seconds: a key is down for 60 or more
 const kHidden: u64 = 5000; // that long it may take a program to show a window after it was made
 fn ticks() -> u64 { unsafe { GetTickCount64() } }
 fn held(k: VIRTUAL_KEY) -> bool { unsafe { GetAsyncKeyState(k.0 as i32) as u16 & 0x8000 != 0 } }
@@ -135,14 +137,20 @@ fn listen(h: HWND, thread: u32) {
 }
 unsafe extern "system" fn onEvent(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
     if obj != OBJID_WINDOW.0 || child != CHILDID_SELF as i32 || h.0.is_null() { return; }
+    if ev == EVENT_SYSTEM_FOREGROUND { g_opens.set(opensThings(h)); }
     if ev == EVENT_SYSTEM_MOVESIZESTART || ev == EVENT_OBJECT_DESTROY { leave(h); return; } // the person drags it
     look(h, ev == EVENT_OBJECT_LOCATIONCHANGE, Instant::now());
+}
+fn lookPause() -> u32 {
+    let mut l = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    if unsafe { GetLastInputInfo(&mut l) }.as_bool() && (ticks() as u32).wrapping_sub(l.dwTime) > 3000 { kLook.1 } else { kLook.0 }
 }
 fn tidy() {
     let now = ticks();
     let old: Vec<usize> = g_guests.get().iter().filter(|(&k, g)| now > g.until || !unsafe { IsWindow(Some(windowOf(k))) }.as_bool()).map(|(&k, _)| k).collect();
     for k in old { leave(windowOf(k)); }
     asideLook(false);
+    g_opens.set(opensThings(unsafe { GetForegroundWindow() })); // not every change comes with an event
 }
 /// Runs until the program ends
 pub fn doorOpen() {
@@ -156,14 +164,16 @@ pub fn doorOpen() {
         }
         SetTimer(None, 0, 1000, None);
         let clock = CreateWaitableTimerExW(None, PCWSTR::null(), CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS.0).unwrap_or_default();
-        let mut m = MSG::default();
+        let (mut m, mut looked) = (MSG::default(), Instant::now());
         loop {
             while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() { // calls onEvent as well
                 if m.message == WM_TIMER { tidy(); }
                 DispatchMessageW(&m);
             }
             let often = watch() && !clock.0.is_null() && SetWaitableTimer(clock, &-5000, 0, None, None, false).is_ok(); // half a millisecond
-            MsgWaitForMultipleObjects(if often { Some(std::slice::from_ref(&clock)) } else { None }, false, INFINITE, QS_ALLINPUT);
+            let wait = if g_opens.v() { lookPause() } else { INFINITE };
+            if wait != INFINITE && looked.elapsed() >= Duration::from_millis(wait as u64) { looked = Instant::now(); lookQuick(); }
+            MsgWaitForMultipleObjects(if often { Some(std::slice::from_ref(&clock)) } else { None }, false, wait, QS_ALLINPUT);
         }
     });
 }
