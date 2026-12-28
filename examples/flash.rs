@@ -166,7 +166,7 @@ fn place(h: HWND, name: &str) -> Option<(i32, i32)> { unsafe { // where that fil
         let e = a.ElementFromHandle(h).ok()?;
         for n in [name, name.rsplit_once('.').map_or(name, |x| x.0)] {
             let c = a.CreateAndCondition(&a.CreatePropertyCondition(UIA_NamePropertyId, &VARIANT::from(BSTR::from(n))).ok()?, &a.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_ListItemControlTypeId.0)).ok()?).ok()?;
-            if let Ok(i) = e.FindFirst(TreeScope_Descendants, &c) { if let Ok(r) = i.CurrentBoundingRectangle() { if r.right > r.left { i.SetFocus(); return Some((r.left + (r.right - r.left).min(120) / 2, (r.top + r.bottom) / 2)); } } }
+            if let Ok(i) = e.FindFirst(TreeScope_Descendants, &c) { if let Ok(r) = i.CurrentBoundingRectangle() { if r.right > r.left { return Some((r.left + (r.right - r.left).min(120) / 2, (r.top + r.bottom) / 2)); } } }
         }
         Sleep(200);
     }
@@ -294,6 +294,57 @@ fn twins(s: &[RECT], app: &str, file: &str, how: &str, ms: u32, word: &str, name
     Sleep(500);
 } }
 
+fn info(h: HWND) -> String { unsafe {
+    let t = GetWindowThreadProcessId(h, None);
+    let mut g = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+    GetGUIThreadInfo(t, &mut g);
+    let name = |w: HWND| if w.0.is_null() { "none".to_string() } else { format!("{}{}", class(w), if w == h { " itself" } else { "" }) };
+    format!("in front {}, flags {:x}, active {}, focus {}, dpi {}", if GetForegroundWindow() == h { "yes".into() } else { class(GetForegroundWindow()) }, g.flags.0, name(g.hwndActive), name(g.hwndFocus), GetDpiForWindow(h))
+} }
+/// Whether a folder window still hears the keys after it was moved in several ways
+fn keys(s: &[RECT], mode: i32, file: &str, before: bool) { unsafe {
+    if before { let f = folder(file, &s[1]).unwrap(); let r = rect(f); click(r.left + (r.right - r.left) * 3 / 4, r.bottom - 150); PostMessageW(Some(f), WM_CLOSE, WPARAM(0), LPARAM(0)); Sleep(300); }
+    let old: Vec<isize> = tops().iter().map(|h| h.0 as isize).collect();
+    let (o, m0, m1) = (old.clone(), s[0], s[1]);
+    let t = std::thread::spawn(move || {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+        let jump = |h: HWND, x: i32, y: i32| { SetWindowPos(h, None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING); };
+        let from = now(); let mut said = vec![];
+        loop {
+            let mut h = HWND::default(); let mut new = None;
+            while let Ok(n) = FindWindowExW(None, Some(h), w!("CabinetWClass"), None) { h = n; if !o.contains(&(h.0 as isize)) { new = Some(h); break; } }
+            if let Some(h) = new {
+                said.push(format!("made at {}, seen {}", rect(h).left, IsWindowVisible(h).as_bool()));
+                let shown = || { while !IsWindowVisible(h).as_bool() || cloaked(h) { std::thread::sleep(std::time::Duration::from_micros(200)); } };
+                let side = (m0.left + 200, m0.bottom.max(m1.bottom) + 64);
+                match mode {
+                    1 => jump(h, m1.left + 200, m1.top + 200),
+                    2 => { jump(h, side.0, side.1); jump(h, m1.left + 200, m1.top + 200); }
+                    3 => { jump(h, side.0, side.1); shown(); jump(h, m1.left + 200, m1.top + 200); }
+                    4 => { shown(); jump(h, m1.left + 200, m1.top + 200); }
+                    5 => { while h.0 as isize != 0 && !IsWindowVisible(h).as_bool() { if on(&rect(h), &[m0, m1]) == 0 { jump(h, m1.left + 200, m1.top + 200); } std::thread::sleep(std::time::Duration::from_micros(200)); } }
+                    _ => {}
+                }
+                return Some((h.0 as isize, said));
+            }
+            if now() - from > 8_000_000 { return None; }
+            std::thread::sleep(std::time::Duration::from_micros(100));
+        }
+    });
+    let args = HSTRING::from(format!("/n,/select,\"{file}\""));
+    ShellExecuteW(None, w!("open"), w!("explorer.exe"), &args, PCWSTR::null(), SW_SHOWNORMAL);
+    let Some((h, said)) = t.join().unwrap() else { println!("KEYS {mode}: no folder"); return };
+    let h = HWND(h as _);
+    Sleep(3500);
+    println!("KEYS {mode}{}: {said:?}, now on {}; {}", if before { " after a click" } else { "" }, on(&rect(h), s), info(h));
+    let enter = |what: &str| { let old = tops(); press(VK_RETURN); Sleep(2500); let new: Vec<HWND> = tops().into_iter().filter(|x| !old.contains(x) && program(*x) == "testapp.exe" && IsWindowVisible(*x).as_bool()).collect(); println!("     {what}: {}; {}", if new.is_empty() { "NOTHING" } else { "opened" }, info(h)); for n in &new { PostMessageW(Some(*n), WM_CLOSE, WPARAM(0), LPARAM(0)); } Sleep(700); };
+    enter("Enter");
+    front(h); Sleep(300); enter("Enter after bringing it to the front");
+    if let Some(w) = tops().into_iter().find(|&w| class(w) == "Shell_TrayWnd") { SetForegroundWindow(w); Sleep(400); } front(h); Sleep(400); enter("Enter after another was in front");
+    if let Some((x, y)) = place(h, "quick") { click(x, y); Sleep(700); enter("Enter after a click"); }
+    PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)); Sleep(800);
+} }
+
 fn main() { unsafe {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     CoInitializeEx(None, COINIT_APARTMENTTHREADED);
@@ -379,6 +430,7 @@ fn main() { unsafe {
             let v = p.GetValue(&windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID).unwrap();
             println!("ID {} of {}", v, title(h));
         },
+        "keys" => keys(&s, arg(2).parse().unwrap(), &arg(3), arg(4) == "click"),
         _ => println!("flash open|teach|twins, see its first lines"),
     }
 } }

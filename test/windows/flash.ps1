@@ -103,6 +103,8 @@ if ($Set -eq 'twins') {
 }
 if ($App -eq 'firefox') { Start-Process $exe '-private-window C:\lab\one.txt'; Start-Sleep 6; & $flash ids firefox.exe }
 if ($App -eq 'chrome') { Start-Process $exe "$with --incognito C:\lab\one.txt"; Start-Sleep 6; & $flash ids chrome.exe }
+if ($Set -eq 'keys') { link 'quick' $own 'Quick 100 100'; Start-Sleep 11
+    if ($Bar) { foreach ($i in 1..3) { & $flash keys 0 C:\lab\quick.lnk; & $flash keys 0 C:\lab\quick.lnk click } } else { foreach ($i in 1, 2) { foreach ($m in 0..5) { & $flash keys $m C:\lab\quick.lnk } } } }
 foreach ($a in $runs) {
     $n = "$($a[0]) $($a[1])"
     if ($a[1] -ne 'none') { & $flash teach "C:\lab\$($a[0])" 0 $a[1] $n 5000 }
