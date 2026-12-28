@@ -632,6 +632,7 @@ impl Moment {
     fn fromIcon(&self, h: HWND) -> bool {
         let (now, i) = (ticks(), self.asked.icon);
         if i.mon.0.is_null() || now > i.from + 60000 { return false; }
+        lap("before icon"); // DEBUG
         let pid = pidOf(h);
         if i.pid != 0 && (pid == i.pid || startedBy(pid, i.pid)) { return now < i.until; }
         let born = startOf(pid);
@@ -873,10 +874,14 @@ fn lookAgain(new: HWND) {
     wasNotThere(new);
 }
 /// The same for the thread at the door
+pub static g_laps: std::sync::Mutex<(Option<std::time::Instant>, String)> = std::sync::Mutex::new((None, String::new())); // DEBUG
+pub fn lap(n: &str) { let mut l = g_laps.lock().unwrap(); let t = std::time::Instant::now(); if n.is_empty() { *l = (Some(t), String::new()); return; } if let Some(o) = l.0 { let d = (t - o).as_micros(); if d >= 20 { l.1 += &format!(" {n} {d}"); } l.0 = Some(std::time::Instant::now()); } } // DEBUG
 pub fn lookFor(new: HWND) {
     let Some(p) = momentLast() else { return };
     let open = || p.windows.iter().filter(|w| isAppWindow(w.0, false)).map(|w| key(w.0)).collect(); // quicker than to ask Windows for all
+    lap("lookfor"); // DEBUG
     lookAround(p.fronts, &|h| p.known.contains(&key(h)), &open);
+    lap("rest"); // DEBUG
     wasNotThere(new);
 }
 fn wasNotThere(new: HWND) {
@@ -923,12 +928,16 @@ fn lookAround(fronts: [HWND; 2], known: &dyn Fn(HWND) -> bool, open: &dyn Fn() -
     // What a key has opened can be in front already.
     let fg = unsafe { GetForegroundWindow() };
     let front = [fg, fronts[0], fronts[1]].into_iter().find(|&f| known(f)).unwrap_or(fg);
-    if keyPressed(&mut look.down) || press || enter { acted(press, front); }
+    lap("front"); // DEBUG
+    let kp = keyPressed(&mut look.down); lap("keys"); // DEBUG
+    if kp || press || enter { acted(press, front); }
+    lap("acted"); // DEBUG
     if enter && isFolder(front) { iconUsed(monitorOf(front), front, open); }
     if [VK_MENU, VK_LWIN, VK_RWIN].into_iter().any(held) { iconLeft(); g_fromDesktop.set(false); } // to another window by keyboard
     if down || press || [VK_MENU, VK_LWIN, VK_RWIN, VK_CONTROL, VK_SHIFT, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2].into_iter().any(held) { g_hand.set(ticks()); }
     if press || down || held(VK_LWIN) || held(VK_RWIN) { g_pressed.set(ticks()); }
     if g_startMon.v().0.is_null() { g_fromDesktop.set(false); }
+    lap("held"); // DEBUG
     if !press { return; }
     let mut p = POINT::default();
     let mut h;

@@ -32,6 +32,7 @@ fn say(h: HWND, home: Option<Home>) {
 
 /// Something happened to a window: it was made, shown, brought to the front
 fn look(h: HWND, moved: bool, since: Instant) {
+    lap(""); // DEBUG
     let k = key(h);
     let known = g_guests.get().get(&k).copied();
     if let Some(g) = known { keep(h, g, since); return; }
@@ -39,21 +40,30 @@ fn look(h: HWND, moved: bool, since: Instant) {
     unsafe { if GetAncestor(h, GA_PARENT) != GetDesktopWindow() || IsIconic(h).as_bool() { return; } }
     let seen = isSeen(h);
     if !momentLast().is_some_and(|s| s.isNew(h)) { return; }
+    lap("new"); // DEBUG
     let app = wouldBeAppWindow(h, false);
+    lap("app"); // DEBUG
     if !app && !isDialog(h) && !isSplash(h) { return; }
     if app && !hasTitleBar(h) && (seen || !mayGrowUp(h)) && (!seen || fills(h)) { return; }
+    lap("kind"); // DEBUG
     lookFor(h);
+    lap("look"); // DEBUG
     let Some(s) = momentLast().map(|s| s.fresher(h)) else { return };
+    lap("fresher"); // DEBUG
     if !s.isNew(h) { return; } // the bars were faster
     let home = s.home(&Who::of(h));
-    { let (t, w, m) = (s.tell(h), home.why, home.mon.0 as usize); let c = className(h).to_string(); logLater(move || format!("{t} | {c} -> {m:x} {w}")); } // DEBUG
-    if home.mon.0.is_null() { return; }
+    lap("home"); // DEBUG
+    if home.mon.0.is_null() { { let (t, w, m) = (s.tell(h), home.why, home.mon.0 as usize); let c = className(h).to_string(); logLater(move || format!("{t} | {c} -> {m:x} {w}")); } return; } // DEBUG
     let thread = unsafe { GetWindowThreadProcessId(h, None) };
     say(h, Some(home));
     let g = Guest { home, until: ticks() + kHidden, shown: 0, moves: 0, unseen: false, thread };
     g_guests.get().insert(k, g);
     keep(h, g, since);
+    lap("keep"); // DEBUG
     listen(h, thread);
+    lap("listen"); // DEBUG
+    { let (t, w, m) = (s.tell(h), home.why, home.mon.0 as usize); let c = className(h).to_string(); logLater(move || format!("{t} | {c} -> {m:x} {w}")); } // DEBUG
+    { let l = g_laps.lock().unwrap().1.clone(); logLater(move || format!("LAPS{l}")); } // DEBUG
     let g = g_guests.get().get(&k).copied();
     if let Some(g) = g { keep(h, g, since); } // it may have been moved again before we could hear of it
 }
