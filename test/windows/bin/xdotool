@@ -1,0 +1,13 @@
+#!/bin/bash
+# What the tests ask of xdotool, done by probe.exe
+code() { local held= k=$1 n; while [[ $k == *+?* ]]; do case ${k%%+*} in ctrl) held+=c;; shift) held+=s;; alt) held+=a;; super) held+=w;; esac; k=${k#*+}; done
+case $k in Return) n=13;; Escape) n=27;; Left) n=37;; Up) n=38;; Right) n=39;; Down) n=40;; Tab) n=9;; space) n=32;; Home) n=36;; End) n=35;; BackSpace) n=8;; Delete) n=46;; Super_L) n=91;; F10) n=121;; Menu) n=93;; ?) n=$(printf '%d' "'${k^^}");; *) n=;; esac; [ -n "$n" ] && echo "$held$n"; }
+while [ $# -gt 0 ]; do c=$1; shift; case $c in
+mousemove) x=$1 y=$2; shift 2; "$PROBE" move $x $y;;
+click) r=1; while [[ $1 == --* ]]; do [ $1 = --repeat ] && r=$2; shift 2; done; b=$1; shift
+  for ((i=0; i<r; i++)); do case $b in 1) "$PROBE" click $x $y;; 2) "$PROBE" click $x $y m;; 3) "$PROBE" click $x $y r;; 4) "$PROBE" wheel $x $y 120;; 5) "$PROBE" wheel $x $y -120;; esac; done;;
+key) while [ $# -gt 0 ]; do [[ $1 == --* ]] && { shift 2; continue; }; k=$(code "$1"); [ -n "$k" ] && "$PROBE" keys $k; shift; done;;
+type) [[ $1 == --* ]] && shift 2; t=$1; shift; for ((i=0; i<${#t}; i++)); do k=$(code "${t:i:1}"); "$PROBE" keys $k; done;;
+search) shift; t=${1#^}; t=${t%\$}; shift; [ "$1" = windowmove ] && { "$PROBE" put "$t" $2 $3 1; shift 3; };;
+getdisplaygeometry) echo 2560 800;;
+esac; done

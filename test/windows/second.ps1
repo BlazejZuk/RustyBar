@@ -1,6 +1,6 @@
 # Gives a Windows machine without screens two of them, side by side, for the tests that need real Windows. Only for machines that are
 # thrown away afterwards, as those of GitHub are: it installs the Virtual Display Driver (MIT, https://github.com/VirtualDrivers/Virtual-Display-Driver).
-param([int]$Count = 2, [int]$Hz = 60)
+param([int]$Count = 2, [int]$Hz = 60, [int]$W = 1920, [int]$H = 1080)
 $ErrorActionPreference = 'Stop'
 $at = Join-Path $env:RUNNER_TEMP 'vdd'; New-Item -ItemType Directory -Force $at | Out-Null
 $arm = $env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:RUNNER_ARCH -eq 'ARM64'
@@ -21,6 +21,7 @@ $set = Get-ChildItem -Recurse "$at\d" -Filter vdd_settings.xml | Select-Object -
 New-Item -ItemType Directory -Force 'C:\VirtualDisplayDriver' | Out-Null
 $x = [xml](Get-Content $set.FullName -Raw)
 $x.vdd_settings.monitors.count = "$Count"
+$r = $x.CreateElement('resolution'); foreach ($k in @(('width', $W), ('height', $H), ('refresh_rate', $Hz))) { $n = $x.CreateElement($k[0]); $n.InnerText = "$($k[1])"; [void]$r.AppendChild($n) }; [void]$x.vdd_settings.resolutions.AppendChild($r)
 $x.Save('C:\VirtualDisplayDriver\vdd_settings.xml')
 Add-Type -TypeDefinition @'
 using System; using System.Runtime.InteropServices; using System.ComponentModel;
@@ -64,6 +65,6 @@ public static class Vdd {
 [Vdd]::Install($inf, 'Root\MttVDD')
 for ($i = 0; $i -lt 20; $i++) { Start-Sleep 1; if (([Vdd]::List() -split "`n" | Where-Object { $_ -match 'Virtual Display|MttVDD' }).Count -ge $Count) { break } }
 Write-Host ([Vdd]::List())
-Write-Host ([Vdd]::Arrange(1920, 1080, $Hz)); Start-Sleep 3
+Write-Host ([Vdd]::Arrange($W, $H, $Hz)); Start-Sleep 3
 Write-Host ([Vdd]::List())
 Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Screen]::AllScreens | ForEach-Object { Write-Host "$($_.DeviceName) $($_.Bounds) work $($_.WorkingArea) $($_.Primary)" }

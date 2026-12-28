@@ -1,0 +1,3 @@
+#!/bin/bash
+a=(); for i in "$@"; do [[ $i == /tmp/* ]] && i=$(cygpath -m "$i"); a+=("$i"); done
+exec magick "${a[@]}"

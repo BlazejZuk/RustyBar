@@ -3,6 +3,7 @@ name: Trial
 on:
   push:
     branches: [claude/approach-audit]
+    paths: ['.github/workflows/trial.yml', 'examples/trial.rs', 'test/windows/trial.ps1', 'test/windows/leaks.ps1', 'test/windows/ideas.ps1']
 permissions:
   contents: read
 concurrency:

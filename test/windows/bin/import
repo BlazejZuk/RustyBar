@@ -1,0 +1,6 @@
+#!/bin/bash
+# import -window root [what to do with it] <file>
+shift 2; f=$(mktemp --suffix=.png); f=$(cygpath -m "$f")
+powershell -NoProfile -Command "Add-Type -AssemblyName System.Drawing, System.Windows.Forms; \$r = [Windows.Forms.SystemInformation]::VirtualScreen; \$b = New-Object Drawing.Bitmap \$r.Width, \$r.Height; [Drawing.Graphics]::FromImage(\$b).CopyFromScreen(\$r.Left, \$r.Top, 0, 0, \$b.Size); \$b.Save('$f')"
+a=("$@"); n=$((${#a[@]}-1)); [[ ${a[$n]} == /* ]] && a[$n]=$(cygpath -m "${a[$n]}")
+magick "$f" "${a[@]}"; rm -f "$f"

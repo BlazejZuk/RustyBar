@@ -1,0 +1,58 @@
+# The tests written for simulated monitors, on real Windows with two monitors.
+name: Real Windows
+on:
+  push:
+    branches: [claude/approach-audit]
+    paths: ['.github/workflows/real.yml', 'test/**']
+permissions:
+  contents: read
+concurrency:
+  group: real-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: never
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: claude/leaner-approaches, path: leaner }
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            leaner/target
+          key: real-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.sha }}
+          restore-keys: real-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
+      - run: rustup toolchain install --no-self-update
+      - working-directory: leaner
+        run: |
+          cargo build --release --bin RustyBar --example testapp --example probe --example jumplists --example extras --example own --example looks --example pictures --example clicks
+          mkdir ..\out\test
+          copy target\release\RustyBar.exe ..\out
+          copy target\release\examples\*.exe ..\out\test
+      - uses: actions/upload-artifact@v7
+        with: { name: real, path: out, retention-days: 1 }
+  tests:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [run, options, states, order, preview, rules, every, fullsize]
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v8
+        with: { name: real, path: . }
+      - shell: powershell
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: ./test/windows/prepare.ps1
+      - shell: bash
+        run: timeout 400 bash test/${{ matrix.what }}.sh 2>&1 | grep -av "^12-" ; mkdir -p shots; cp /tmp/pfx/*.png shots/ 2>/dev/null; cp "$APPDATA/RustyBar/log.txt" shots/ 2>/dev/null; true
+      - uses: actions/upload-artifact@v7
+        with: { name: "shots-${{ matrix.what }}", path: shots, retention-days: 3, if-no-files-found: ignore }
