@@ -12,18 +12,18 @@ use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVE
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetLastInputInfo, LASTINPUTINFO, VIRTUAL_KEY, VK_LBUTTON, VK_LWIN, VK_RWIN};
 
 /// A new window. until: how long it is kept on its monitor; shown: when it was seen first, 0: not yet; thread: the one that made it;
-/// asked: when it was told to move and has not done so yet, and where it was then
+/// asked: when it was told to move and has not done so yet, and where it was then; way: how it was moved the last time
 #[derive(Clone, Copy)]
-struct Guest { home: Home, until: u64, shown: u64, moves: u32, unseen: bool, thread: u32, asked: Option<(Instant, Option<(i32, i32)>)> }
+struct Guest { home: Home, until: u64, shown: u64, moves: u32, unseen: bool, thread: u32, asked: Option<(Instant, Option<(i32, i32)>)>, way: Option<Way> }
 static g_guests: G<BTreeMap<usize, Guest>> = G::new(BTreeMap::new());
 static g_ears: G<BTreeMap<u32, HWINEVENTHOOK>> = G::new(BTreeMap::new()); // threads of whose windows we hear when they move: all windows together would be far too many
 static g_game: G<bool> = G::new(false); // a full screen is in front: what comes meanwhile is not due to a click, and it needs all the time there is
 static g_back: G<Option<Instant>> = G::new(None); // when a program last put its window somewhere else after we had moved it
 static g_said: std::sync::Mutex<BTreeMap<usize, Sent<Home>>> = std::sync::Mutex::new(BTreeMap::new()); // where they go, for the bars
 
-// ms between two looks at the mouse and at Enter: while the person does something, for a minute afterwards, and later. A key or button is down for 60 or more,
-// and the bars alone would miss some of them: they look less often and can be busy.
-const kLook: [u32; 3] = [10, 60, 250];
+// ms between two looks at the mouse and at Enter: while the person does something, and later. A key or button is down for 60 or more, and the bars alone would
+// miss some of them: they look less often, can be busy, and any program that asks takes away what Windows remembers of a press that is over.
+const kLook: [u32; 2] = [10, 50];
 const kHidden: u64 = 5000; // that long it may take a program to show a window after it was made
 const kHurry: Duration = Duration::from_millis(30); // that long after a program put its window back it is watched without a pause: it is about to show it
 fn ticks() -> u64 { unsafe { GetTickCount64() } }
@@ -62,7 +62,7 @@ fn look(h: HWND, moved: bool, since: Instant) {
         if !home.mon.0.is_null() && home.mon != last {
             last = home.mon;
             say(h, Some(home));
-            let g = Guest { home, until: ticks() + kHidden, shown: 0, moves: 0, unseen: false, thread, asked: None };
+            let g = Guest { home, until: ticks() + kHidden, shown: 0, moves: 0, unseen: false, thread, asked: None, way: None };
             g_guests.get().insert(k, g);
             keep(h, g, since);
         }
@@ -84,6 +84,13 @@ fn inHand(g: &Guest) -> bool { g.shown != 0 && ticks() > g.shown + 300 && (held(
 /// It stays on its monitor, or comes there. since: when we heard of it
 fn keep(h: HWND, mut g: Guest, since: Instant) {
     let now = ticks();
+    let at = corner(h);
+    let waits = g.asked.is_some_and(|(t, was)| t.elapsed() < Duration::from_millis(50) && was == at);
+    // Some would fight for their place for ever. What was needed before it could be seen must not be missing afterwards.
+    let may = |g: &Guest| !waits && g.moves < if g.shown != 0 { 20 } else { 12 };
+    // One that its program has put back is about to be seen: it is moved first, and all questions come later
+    let again = may(&g) && now <= g.until && (g.shown == 0 || now < g.shown + 300) && g.way.is_some_and(|w| w.again(h));
+    let mut asked = since.elapsed();
     let seen = isSeen(h);
     if now > g.until || inHand(&g) { leave(h); return; }
     if seen && g.shown == 0 {
@@ -91,14 +98,16 @@ fn keep(h: HWND, mut g: Guest, since: Instant) {
         g.until = now + holdTime(momentLast().map_or(0, |s| s.insists()));
         if g.unseen { settleShown(h); }
     }
-    // Some would fight for their place for ever. What was needed before it could be seen must not be missing afterwards.
-    let waits = g.asked.is_some_and(|(t, at)| t.elapsed() < Duration::from_millis(50) && at == corner(h));
-    let at = corner(h);
-    if g.moves < if seen { 20 } else { 12 } && !waits && !unsafe { IsIconic(h) }.as_bool() && monitorOf(h) != g.home.mon && !(seen && !hasTitleBar(h) && fills(h)) && moveAtOnce(h, g.home.mon) {
+    let moves = again || may(&g) && !unsafe { IsIconic(h) }.as_bool() && monitorOf(h) != g.home.mon && !(seen && !hasTitleBar(h) && fills(h)) && {
+        let way = moveAtOnce(h, g.home.mon);
+        asked = since.elapsed();
+        g.way = way.or(g.way);
+        way.is_some()
+    };
+    if moves {
         g.moves += 1;
         if g.moves > 1 { g_back.set(Some(Instant::now())); }
         if !seen { g.unseen = true; }
-        let asked = since.elapsed();
         while monitorOf(h) != g.home.mon && since.elapsed() < asked + Duration::from_millis(1) { unsafe { let _ = SwitchToThread(); } } // the next event is not to find it where it was
         g.asked = (monitorOf(h) != g.home.mon).then(|| (Instant::now(), at));
         let (took, late, k) = (since.elapsed().as_micros(), now - g.shown, key(h));
@@ -144,7 +153,7 @@ fn lookPause() -> u32 {
     if g_game.v() { return INFINITE; }
     let mut l = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
     let quiet = if unsafe { GetLastInputInfo(&mut l) }.as_bool() { (ticks() as u32).wrapping_sub(l.dwTime) } else { 0 };
-    kLook[(quiet > 3000) as usize + (quiet > 60000) as usize]
+    kLook[(quiet > 3000) as usize]
 }
 fn tidy() {
     let now = ticks();
