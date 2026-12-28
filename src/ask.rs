@@ -1,8 +1,8 @@
 //! Questions to the shell. An icon or a name can lie on a drive that does not answer, and then Windows takes 20 seconds and more to say so.
-//! So the bars have them asked on threads of their own, wait a moment for the answers, and draw without one that takes longer: it comes
-//! afterwards, with WM_ASKED. The designer asks and waits: it has no buttons that somebody wants to click meanwhile.
+//! So the bars and the settings window have them asked on threads of their own, wait a moment for the answers, and draw without one that takes
+//! longer: it comes afterwards, with WM_ASKED.
 use crate::common::*;
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
@@ -19,15 +19,20 @@ struct Desk {
 static s_desk: Mutex<Desk> = Mutex::new(Desk { open: BTreeSet::new(), line: VecDeque::new(), answers: Vec::new(), free: 0, threads: 0, waited: Duration::ZERO, since: None });
 static s_question: Condvar = Condvar::new();
 static s_answer: Condvar = Condvar::new();
-static s_later: AtomicBool = AtomicBool::new(false);
+static s_tell: AllThreads<HWND> = AllThreads::none(); // hears WM_ASKED
+static s_wait: AtomicU64 = AtomicU64::new(u64::MAX);  // milliseconds; for all icons together, so that the first picture has them as long as Windows is quick
 const kMost: usize = 6;                                  // one that waits for a drive does not hold up the others
-const kWait: Duration = Duration::from_millis(150);      // for all icons together, so that a bar has them in its first picture as long as Windows is quick
 const kRest: Duration = Duration::from_secs(5);          // and no more than that in so long
 const kMore: Duration = Duration::from_millis(500);      // the next question often follows at once, and the shell answers it faster if it can stay
 fn desk() -> MutexGuard<'static, Desk> { s_desk.lock().unwrap_or_else(|e| e.into_inner()) }
 
-/// From now on this program waits only a moment for an answer. on: the bars
-pub fn askLater(on: bool) { s_later.store(on, SeqCst); }
+/// From now on this program waits no longer than that for answers, and this window hears of the others. Before that, whoever asks waits
+pub fn askLater(tell: HWND, wait: u64) {
+    s_tell.set(tell);
+    s_wait.store(wait, SeqCst);
+    if !desk().answers.is_empty() { hear(); }
+}
+fn hear() { let h = s_tell.v(); if !h.0.is_null() { unsafe { let _ = PostMessageW(Some(h), WM_ASKED, WPARAM(0), LPARAM(0)); } } }
 
 fn work() {
     let mut com = false;
@@ -41,7 +46,7 @@ fn work() {
             d.open.remove(&key);
             d.answers.push((key, a));
             s_answer.notify_all();
-            unsafe { let _ = PostMessageW(Some(g_mainWnd.v()), WM_ASKED, WPARAM(0), LPARAM(0)); }
+            hear();
             continue;
         }
         d.free += 1;
@@ -58,7 +63,8 @@ fn work() {
 }
 /// The answer, or None if it comes later. Somebody who asks the same again in the meantime gets None at once.
 pub fn askShell(key: &WString, q: impl FnOnce() -> Answer + Send + 'static) -> Option<Answer> {
-    if !s_later.load(SeqCst) { return Some(q()); }
+    let wait = s_wait.load(SeqCst);
+    if wait == u64::MAX { return Some(q()); }
     let mut d = desk();
     let ready = |d: &mut Desk| d.answers.iter().position(|a| a.0 == *key).map(|i| d.answers.remove(i).1);
     if let Some(a) = ready(&mut d) { return Some(a); } // it has just come
@@ -67,7 +73,7 @@ pub fn askShell(key: &WString, q: impl FnOnce() -> Answer + Send + 'static) -> O
     if d.free < d.line.len() && d.threads < kMost { d.threads += 1; std::thread::spawn(work); } else { s_question.notify_one(); }
     let start = Instant::now();
     if d.since.is_none_or(|s| s.elapsed() > kRest) { d.since = Some(start); d.waited = Duration::ZERO; }
-    let most = kWait.saturating_sub(d.waited);
+    let most = Duration::from_millis(wait).saturating_sub(d.waited);
     let before = d.waited;
     loop {
         let passed = start.elapsed();

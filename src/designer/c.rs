@@ -1175,6 +1175,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             return ZERO;
         }
         WM_FRAME => { framesStart(); tick(false); softFrame(); return ZERO; }
+        WM_ASKED => { if appsAnswered() { appsCame(); redraw(); } return ZERO; }
         WM_TIMER => {
             if wp.0 == 2 { let _ = KillTimer(Some(h), 2); draw(None, false); return ZERO; }
             static turn: G<i32> = G::new(0);   // the clock of the preview; now and then also whether the bars are running
@@ -1316,6 +1317,7 @@ pub fn runDesigner(inst: HINSTANCE, monitor: &WString, settings: bool) -> i32 {
         take();
         g_own.set(savedDesigns());
         appChoicesLoad();
+        askLater(HWND::default(), 1000);
         loadApps();
         fillDesktop();
         if barsWindow().0.is_null() { oldPicturesBring(); } // otherwise the bars have done it
@@ -1344,6 +1346,7 @@ pub fn runDesigner(inst: HINSTANCE, monitor: &WString, settings: bool) -> i32 {
         DragAcceptFiles(g_wnd.v(), true);
         loadLook();
         framesTell(g_wnd.v());
+        askLater(g_wnd.v(), 1000);
         SetTimer(Some(g_wnd.v()), 1, 500, None);
         if keptAnyBusy() { notSaved(""); }
         else if keptAnyBroken() { note("A file with your settings was damaged. The version before your last change is in use."); }

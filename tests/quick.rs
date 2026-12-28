@@ -324,8 +324,8 @@ fn aDriveThatDoesNotAnswerHoldsUpNobody() {
     use std::time::{Duration, Instant};
     let name = |a: Option<Answer>| match a { Some(Answer::Name(n)) => n.to_string(), Some(_) => "an icon".into(), None => "later".into() };
     let slow = |ms: u64| move || { std::thread::sleep(Duration::from_millis(ms)); Answer::Name(ws!("after {}", ms)) };
-    assert_eq!(name(askShell(&w("a"), slow(300))), "after 300"); // the designer waits
-    askLater(true);
+    assert_eq!(name(askShell(&w("a"), slow(300))), "after 300"); // without askLater it is asked right here
+    askLater(HWND::default(), 150);
     assert_eq!(name(askShell(&w("b"), slow(1))), "after 1"); // so does a bar, for a moment
     let start = Instant::now();
     assert_eq!(name(askShell(&w("c"), slow(900))), "later");
@@ -335,6 +335,6 @@ fn aDriveThatDoesNotAnswerHoldsUpNobody() {
     std::thread::sleep(Duration::from_millis(1300)); // all four at the same time
     let mut all: Vec<String> = asked().into_iter().map(|(k, a)| format!("{k}: {}", name(Some(a)))).collect();
     all.sort();
-    askLater(false);
+    askLater(HWND::default(), u64::MAX);
     assert_eq!(all, ["c: after 900", "d0: after 700", "d1: after 700", "d2: after 700"]);
 }

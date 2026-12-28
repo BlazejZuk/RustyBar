@@ -263,7 +263,7 @@ pub fn wWinMain(inst: HINSTANCE, _: PWSTR) -> i32 { // main.rs calls it
 
         startWatchdog(watched);
         framesTell(main);
-        askLater(true);
+        askLater(main, 150);
         let _ = RegisterPowerSettingNotification(HANDLE(main.0), &kScreen, DEVICE_NOTIFY_WINDOW_HANDLE);
         barsInit(inst);
         g_designs.get().loadShown(); // the designer can be open already, with its preview on
