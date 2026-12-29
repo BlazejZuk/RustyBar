@@ -45,7 +45,7 @@ fn open(_: HWND) {
 fn close() {}
 
 fn build() -> SIZE {
-    let (cell, high, left, top) = (px(36), px(32), px(8) + px(30), px(88));
+    let (cell, high, left, top) = (px(40), px(32), px(10), px(88));
     let wide = left + 7 * cell + px(10);
     let mut monday = [0u16; 2]; // the first day of a week: 0 is Monday, 6 is Sunday. A DWORD, given as two letters
     unsafe { GetLocaleInfoEx(PCWSTR::null() /* LOCALE_NAME_USER_DEFAULT */, LOCALE_IFIRSTDAYOFWEEK | LOCALE_RETURN_NUMBER, Some(&mut monday)); }
@@ -102,8 +102,7 @@ fn paint(g: &Graphics, c: &RECT) {
         let d = addDays(&first, i);
         let r = days[i as usize];
         let (is, other) = (daysBetween(&now, &d) == 0, d.wMonth as i32 != month);
-        if i % 7 == 0 { drawText(g, ws!("{}", weekOf(&addDays(&d, 3))), &rc(px(6), r.top, r.left - px(4), r.bottom), &font, px(10) as f32, false, t.dim, 1, false); }
-        let q = rc(r.left + px(2), r.top + px(1), r.right - px(2), r.bottom - px(1));
+        let q = rc(r.left + px(4), r.top + px(1), r.right - px(4), r.bottom - px(1));
         if is { fillRound(g, &q, px(6) as f32, t.accent); }
         else if i == hot { fillRound(g, &q, px(6) as f32, t.hover); }
         // Dark on a light accent, light on a dark one.
