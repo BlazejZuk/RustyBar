@@ -37,6 +37,7 @@ closeall; bar labels=0 appBox=1 boxShape=1 boxFill=100 boxColour=#FFFF0000 boxUs
 check "apps stand in boxes, the one in use in its own colour" "$a $(colour 60 762)" "FF0000 00FF00"; closeall
 bar labels=0 key1=11 key2=4; app 'C:\t\left.exe' Mine 200 200; key key ctrl+alt+shift+1; sleep .5
 check "a key of one's own moves the window in use" "$(on Mine)" 1280; key key ctrl+alt+shift+1; check "and back" "$(on Mine)" 0
+closeall; p click 700 400; app 'C:\t\left.exe' Mine 200 200; key key ctrl+alt+shift+1; sleep .5; check "also one that has just been opened" "$(on Mine)" 1280
 key key ctrl+alt+shift+2; sleep 2; check "another opens the settings" "$(p list | grep -ac RustyBar.Designer)" 1; closeall
 part() { shot $PFX/o.png; convert $PFX/o.png -crop 90x30+110+760 +repage $PFX/o_$1.png; }
 bar labels=1 pins=0; app 'C:\t\left.exe' Title 200 200; p move 900 300; part a; bar labels=1 pins=0 labelText=1; part b

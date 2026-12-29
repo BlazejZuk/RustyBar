@@ -7,6 +7,7 @@ use windows::Win32::System::Ole::OleInitialize;
 use windows::Win32::System::Power::RegisterPowerSettingNotification;
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount, GetTickCount64};
 use windows::Win32::System::Threading::{CreateMutexW, ExitProcess, GetCurrentProcess, GetCurrentThread, GetProcessTimes, GetThreadTimes};
+use windows::Win32::System::WindowsProgramming::QueryUnbiasedInterruptTime;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Controls::{InitCommonControlsEx, ICC_BAR_CLASSES, INITCOMMONCONTROLSEX};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, RegisterHotKey, LASTINPUTINFO, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT};
@@ -49,10 +50,10 @@ unsafe extern "system" fn onEvent(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32, 
     if obj != OBJID_WINDOW.0 || child != CHILDID_SELF as i32 || h.0.is_null() { return; }
     if ev != EVENT_OBJECT_DESTROY && GetAncestor(h, GA_ROOT) != h { return; }
     if ev == EVENT_OBJECT_DESTROY { launchGone(h); }
-    if ev == EVENT_OBJECT_SHOW || ev == EVENT_OBJECT_UNCLOAKED { launchUnseen(h); launchOnShown(h); }
+    if ev == EVENT_OBJECT_SHOW || ev == EVENT_OBJECT_UNCLOAKED { launchOnShown(h); }
     if ev == EVENT_OBJECT_UNCLOAKED { launchStartShown(h); }
     if ev == EVENT_OBJECT_SHOW && className(h).isAt(0, 6, "Shell_") { barsTick(); } // Windows taskbar came back
-    if ev == EVENT_SYSTEM_FOREGROUND { launchOnForeground(h); launchUnseen(h); setFlash(h, false); barsFullscreen(); if isNotificationCentre(h) { notifySeen(); } panelTick(); }
+    if ev == EVENT_SYSTEM_FOREGROUND { launchOnForeground(h); setFlash(h, false); barsFullscreen(); if isNotificationCentre(h) { notifySeen(); } panelTick(); }
     if ev == EVENT_SYSTEM_MOVESIZEEND { launchForget(h); changeWin(h, |w| w.moved = GetTickCount64()); }
     // Most of these are menus, tooltips and parts of windows, which have no button.
     if ev == EVENT_OBJECT_NAMECHANGE || ev == EVENT_OBJECT_DESTROY || ev == EVENT_OBJECT_HIDE || ev == EVENT_OBJECT_CLOAKED { if findWin(h).is_none() { return; } }
@@ -74,6 +75,21 @@ fn pace(h: HWND) {
         if barsHide() { SetTimer(Some(h), T_EDGE, if g_calm.v() { 100 } else { 15 }, None); }
     }
 }
+// Whatever holds the bars up shows as a gap between two looks of the fast timer, which goes on inside a menu too. The log tells of it on every PC, because
+// some of it happens only now and then: a program that hangs, a drive that is away. The time that the PC slept does not count.
+static g_longest: G<(f64, u32)> = G::new((0.0, 0)); // the message that took longest since the last look, in seconds
+fn stoodStill() {
+    static last: G<u64> = G::new(0);
+    static told: G<i32> = G::new(0);
+    let mut now = 0u64;
+    unsafe { let _ = QueryUnbiasedInterruptTime(&mut now); }
+    let was = last.put(now);
+    let gap = now.saturating_sub(was) as f64 / 1e7;
+    let (took, msg) = g_longest.put((0.0, 0));
+    if was == 0 || gap < 1.5 || told.v() >= 30 || barsDark() { return; }
+    told.set(told.v() + 1);
+    logf!("the bars stood still for {:.1} s, {:.1} of it with message {:04x}", gap, min(took, gap), msg);
+}
 pub fn rebuildSoon(ms: u32) { unsafe { SetTimer(Some(g_mainWnd.v()), T_REBUILD, ms, None); } }
 pub fn paceCheck() { if g_calm.v() { pace(g_mainWnd.v()); } }
 
@@ -83,6 +99,7 @@ unsafe fn tick() {
     // going through all windows is most of the work here
     let all = !g_calm.v() || { look.set(look.v().wrapping_add(1)); look.v() % 3 == 0 };
     if all { barsTick(); }
+    momentTell(); // rules and monitors of apps can have changed
     turn.set(turn.v().wrapping_add(1));
     if turn.v() % 4 == 0 { if keptAnyBusy() && keptFree() { barsSettingsAgain(); } barsPreviewCheck(); barsSync(); }
     if turn.v() % 60 == 0 { keptTidy(); } // it asks Explorer; a change of the monitors has a message of its own
@@ -122,9 +139,10 @@ unsafe extern "system" fn mainProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
     match msg {
         WM_TIMER => {
             let wp = wp.0;
-            if wp == T_REFRESH { let _ = KillTimer(Some(h), wp); g_refreshAsked.set(false); g_refreshed.set(GetTickCount64()); refreshWindows(); barsWindows(); barsRepaint(); }
+            if wp == T_REFRESH { let _ = KillTimer(Some(h), wp); g_refreshAsked.set(false); g_refreshed.set(GetTickCount64()); if refreshWindows() { barsFullscreen(); } barsWindows(); barsRepaint(); }
             else if wp == T_TICK { tick(); }
             else if wp == T_FAST {
+                stoodStill();
                 static front: G<HWND> = G::new(HWND(std::ptr::null_mut())); // not every change of the window in front comes with an event
                 let fg = GetForegroundWindow();
                 if fg != front.v() { front.set(fg); refreshSoon(); }
@@ -147,6 +165,8 @@ unsafe extern "system" fn mainProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_SYSCOLORCHANGE => { SetTimer(Some(h), T_REBUILD, 500, None); return LRESULT(0); } // high contrast can come with other colours
         WM_STATUS_CHANGED => { barsRepaint(); return LRESULT(0); }
         WM_FRAME => { framesStart(); barsFrame(); softFrame(); return LRESULT(0); }
+        WM_ASKED => { if appsAnswered() { refreshSoon(); panelPaint(); barsRepaint(); } return LRESULT(0); }
+        WM_TRAY => { trayNews(); return LRESULT(0); }
         WM_STARTED => { launchStarted(wp); return LRESULT(0); }
         WM_POWERBROADCAST => {
             if wp.0 == PBT_POWERSETTINGCHANGE as usize {
@@ -243,6 +263,7 @@ pub fn wWinMain(inst: HINSTANCE, _: PWSTR) -> i32 { // main.rs calls it
 
         startWatchdog(watched);
         framesTell(main);
+        askLater(main, 150);
         let _ = RegisterPowerSettingNotification(HANDLE(main.0), &kScreen, DEVICE_NOTIFY_WINDOW_HANDLE);
         barsInit(inst);
         g_designs.get().loadShown(); // the designer can be open already, with its preview on
@@ -262,6 +283,8 @@ pub fn wWinMain(inst: HINSTANCE, _: PWSTR) -> i32 { // main.rs calls it
         hook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE);
         hook(EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE);
         hook(EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED);
+        doorOpen();
+        whichOpen();
         SetTimer(Some(main), T_TICK, 500, None);
         SetTimer(Some(main), T_FAST, 150, None);
         oldPicturesBring();
@@ -270,11 +293,13 @@ pub fn wWinMain(inst: HINSTANCE, _: PWSTR) -> i32 { // main.rs calls it
         let mut took: BTreeMap<u32, Took> = BTreeMap::new(); // by message; timers of the main window by their number
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).0 > 0 {
-            let start = if trace { seconds() } else { 0.0 };
+            let start = seconds();
             let _ = TranslateMessage(&m);
             DispatchMessageW(&m);
-            if trace { took.entry(if m.message == WM_TIMER && m.hwnd == g_mainWnd.v() { m.wParam.0 as u32 } else { m.message }).or_insert_with(Took::new).add(seconds() - start); }
-            if trace && seconds() - start > 0.01 { logf!("slow: message {:04x} ({}) took {:.0} ms", m.message, (m.wParam.0 & 0xFFFF) as i32, (seconds() - start) * 1000.0); }
+            let passed = seconds() - start;
+            if passed > g_longest.v().0 { g_longest.set((passed, m.message)); }
+            if trace { took.entry(if m.message == WM_TIMER && m.hwnd == g_mainWnd.v() { m.wParam.0 as u32 } else { m.message }).or_insert_with(Took::new).add(passed); }
+            if trace && passed > 0.01 { logf!("slow: message {:04x} ({}) took {:.0} ms", m.message, (m.wParam.0 & 0xFFFF) as i32, passed * 1000.0); }
         }
         for k in hooks { let _ = UnhookWinEvent(k); }
         if trace { // where the time went
@@ -289,6 +314,7 @@ pub fn wWinMain(inst: HINSTANCE, _: PWSTR) -> i32 { // main.rs calls it
         }
         barsDestroy();
         trayDestroy();
+        asideLook(true);
         showWindowsTaskbars();
         logf!("exited");
         ExitProcess(0)

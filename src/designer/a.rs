@@ -769,6 +769,8 @@ pub(super) fn loadApps() {
         FakeApp { app: App { name: tr(name), target: w("pretend\\") + name, ..Default::default() }, icon: if n == kSpotify { spotifyIcon() } else { letterIcon(letter, colourOf(a as i32), colourOf(b as i32)) } }
     };
     let mut spotify = false;
+    g_apps.get().clear();
+    g_missing.get().clear();
     // The person's own pins when there are any, so the preview looks like their PC. Pages of a browser are not apps that others know:
     // Spotify is in place of the first one.
     for m in g_cfg.get().pins.iter() {
@@ -778,7 +780,7 @@ pub(super) fn loadApps() {
             if isWebPage(p) { if !spotify { spotify = true; g_apps.get().push(example(kSpotify)); } continue; }
             let i = appIcon(p, 96);
             spotify |= i.is_some() && lower(&p.name).find("spotify", 0) != NPOS;
-            if i.is_some() { g_apps.get().push(FakeApp { app: p.clone(), icon: i }); }
+            if i.is_some() { g_apps.get().push(FakeApp { app: p.clone(), icon: i }); } else { g_missing.get().push(p.clone()); }
         }
     }
     g_pins.get().clear();
@@ -790,6 +792,9 @@ pub(super) fn loadApps() {
     }
     for i in 0..min(5, g_apps.get().len() as i32) { g_pins.get().push(i); }
 }
+static g_missing: G<Vec<App>> = G::new(Vec::new()); // pins whose icon was not there in time
+/// The shell has answered: a pin that it knows now belongs to the preview
+pub(super) fn appsCame() { if g_missing.copy().iter().any(|a| appIcon(a, 96).is_some()) { loadApps(); fillDesktop(); } }
 fn newId() -> HWND { static n: G<usize> = G::new(1000); n.set(n.v() + 1); HWND(n.v() as *mut c_void) }
 pub(super) fn openWindow(app: i32, title: impl Ws, x: f64, y: f64, w: f64, h: f64) -> HWND {
     let id = newId();

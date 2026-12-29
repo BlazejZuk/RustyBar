@@ -101,12 +101,8 @@ fn lookOf(it: &Item, px: i32) -> ItemLook {
         return k;
     }
     let Some(w) = findWin(it.hwnd) else { return k };
-    k.icon = w.icon.clone();
-    // Windows' own picture of the app when the window's is too small for this design. For a web app always the one that its pin has.
-    if let Some(b) = webAppIcon(&w.app, px) { k.icon = Some(b); }
-    else if k.icon.is_none() || (k.icon.as_ref().is_some_and(|i| i.GetWidth() * 5 < px * 4) && !isBrowsersApp(&w.app)) {
-        if let Some(big) = appIcon(&w.app, px) { if k.icon.as_ref().map_or(true, |i| big.GetWidth() > i.GetWidth()) { k.icon = Some(big); } }
-    }
+    // One button can stand for windows with different pictures. It has that of the first one, or it would change with each that is used.
+    k.icon = iconOf(&it.all.first().and_then(|&h| findWin(h)).unwrap_or_else(|| w.clone()), px);
     k.title = w.title.clone();
     k.minimized = unsafe { IsIconic(w.hwnd) }.as_bool();
     k.active = it.all.contains(&g_lastActive.v());
@@ -392,6 +388,7 @@ pub fn barsFrame() {
     g_soon.set(pause <= 0.0);
     frameNext(if g_soon.v() { barsPace() } else { pause });
 }
+pub fn barsDark() -> bool { g_dark.v() } // the screens are off
 pub fn barsRest(on: bool) {
     g_dark.set(on);
     statusRest(on);

@@ -253,7 +253,7 @@ static kAll: &[Explained] = &[
     more("startOn", "On which monitor Start opens when you press the Windows key.",
         "This is only about the key. A click on a Start button always opens Start on the monitor of that button. The setting counts for the whole PC.", Play(Story::StartOn)),
     more("bring", "When you open a file from a folder or the desktop and its app is already open on another monitor, that window comes to you.",
-        "An example: your browser is open on the left monitor and you open a PDF from a folder on the right one. Windows would show it on the left. With this setting the browser comes to the right monitor.", Play(Story::Bring)),
+        "An example: your browser is open on the left monitor and you open a PDF from a folder on the right one. Windows would show it on the left. With this setting the browser comes to the right monitor. If it has a window there already, no window moves: the PDF opens in that one.", Play(Story::Bring)),
     more("comeback", "When this monitor was off and is there again, its windows go back to their old places.",
         "Windows moves everything to another monitor when one is switched off or falls asleep, and often leaves it there. RustyBar remembers where the windows were and puts them back a few seconds after the monitor returns.", Play(Story::Comeback)),
 
@@ -281,7 +281,7 @@ static kAll: &[Explained] = &[
         "Usually an app opens where it was the last time, even if you started it on another monitor. RustyBar brings it to the monitor where you opened Start. \u{201C}Where the app likes\u{201D} leaves that to the app.", Demo::None),
     e("rule:desktop", "Where an app opens when you double-click an icon on the desktop or in a folder. Usually on the monitor of that icon."),
     more("rule:other", "Where windows open that you did not start yourself from a bar, from Start, from the desktop or from a folder.",
-        "These are for example web pages that open from a mail, windows that a program opens, and apps that start together with Windows. \u{201C}With the other windows of that app\u{201D} keeps the windows of one app on the same monitor.", Demo::None),
+        "These are for example web pages that open from a mail, windows that a program opens, and questions that it asks. \u{201C}On the monitor where you opened it\u{201D} is the one where you clicked or pressed a key just before. What comes by itself, such as an app that starts together with Windows, stays where it likes.", Demo::None),
     more("rule:size", "What happens to the size of a window when RustyBar moves it to another monitor.",
         "This counts for windows that one of the rules above brings to its monitor. A window that you drag there yourself is left alone.", Play(Story::RuleSize)),
     more("rule:insist", "How long RustyBar holds an app on the right monitor while it starts.",

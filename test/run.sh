@@ -66,9 +66,11 @@ closeall
 (w 'C:\t\left.exe' Full 1280 0 w=1280 h=800 &); sleep 2.5
 check "fullscreen covers only its own bar" "$(p list | grep -a RustyBar.Bar | grep -a ' top' | cut -d'|' -f3)" "0,752,1280,800"
 closeall; sleep 1; check "bar returns after fullscreen" "$(p list | grep -a RustyBar.Bar | grep -ac ' top')" 2
+(w 'C:\t\solo.exe' Mine 100 100 &); sleep 1.5; (w 'C:\t\left.exe' Full 1280 0 w=1280 h=800 cls=Filler &); sleep 2; p click 300 300; sleep 6.5 # nobody touches the PC for a while, and then it closes by itself
+p post Filler 16 0 0 >/dev/null; sleep .5; check "also when another window was in use" "$(p list | grep -a RustyBar.Bar | grep -ac ' top')" 2; closeall
 # tray icons: start two programs, one before and one after the bar knew about it
 icon() { p list | grep -a "TestApp|Heard" | cut -d'|' -f2; }
-(w 'C:\t\left.exe' Trayed 100 100 tray &); sleep 2
+(w 'C:\t\left.exe' Trayed 100 100 tray keeps &); sleep 2
 p click 2376 776; sleep 1; check "pop-up opens" "$(p list | grep -ac RustyBar.Tray)" 1
 shot $PFX/t_tray.png
 read x y < <(p list | grep -a RustyBar.Tray | cut -d'|' -f3 | awk -F, '{print $1+28, $2+28}')
@@ -82,6 +84,8 @@ w reg add 'HKCU\Control Panel\NotifyIconSettings\1' /v IsPromoted /t REG_DWORD /
 sleep 4; shot $PFX/t_tray2.png
 p click 1094 776; sleep .7; check "an icon kept visible is on bar 1" "$(icon)" "Heard L S R C L S"
 p click 2376 776; sleep .7; check "and on bar 2" "$(icon)" "Heard L S R C L S L S"
+p post TestApp 16 0 0 >/dev/null; sleep .7; check "its window hides" "$(icon | grep -c .)" 0
+p click 2376 776; sleep 1; check "and comes to the bar whose icon was clicked" "$(p list | grep -a 'TestApp|Heard' | sed 's/.*mon@//' | tr -d '\r')" 1280
 w reg delete 'HKCU\Control Panel\NotifyIconSettings\1' /f >/dev/null
 closeall
 [ -n "$WINBAR" ] && { w taskkill /f /fi "WINDOWTITLE eq none" >/dev/null; for q in $(pgrep -f 'RustyBar.exe --quiet'); do grep -qa "WINEPREFIX=$PFX" /proc/$q/environ && kill -9 $q; done; sleep 2.5

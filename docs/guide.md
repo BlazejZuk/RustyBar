@@ -25,6 +25,7 @@ half a minute, it ends them, and they start again in the same way.
 - Tray icons are on both bars. The ones you keep visible in Windows sit on the bar, the rest are under
   the ^ arrow. Right-click an empty spot > Choose which tray icons stay visible to change that.
 - Right-click a button: recent files and tasks of the app, and window commands.
+- An app's button keeps the app's icon, whatever its window shows: File Explorer looks the same in every folder.
 - Right-click a button > Choose another icon: any picture or program icon instead of the app's own.
 - Network, sound and battery icons: click for quick settings, scroll the mouse wheel to change the volume.
   On a monitor with other scaling than the main one, where Windows cannot show its quick settings, RustyBar opens
@@ -50,9 +51,16 @@ half a minute, it ends them, and they start again in the same way.
   main monitor only, so the bell of the other bars opens a list of its own there: scroll for older ones, click one to
   go to its app. Removing them, or answering, works in Windows' own; there is a link to it.
 - Apps and files opened from the desktop or from a folder open on the monitor where you clicked. If the app is open already, such as
-  a browser that shows a PDF, its window comes along (RustyBar settings > Behaviour can switch that off).
-- What a folder window opens, such as the window for extracting a zip, the properties of a file or a copy in progress, opens on
-  the monitor of that folder. A rule for windows that come by themselves (RustyBar settings > Apps) goes first.
+  a browser that shows a PDF, the file opens in its window on that monitor, also when another one was used last. If it has none
+  there, its window comes along (RustyBar settings > Behaviour can switch that off).
+- The same goes for whatever else you open: a link in a mail, a file from a program, a shortcut with a key, the properties of a
+  file, a question that a program asks, an app that comes back when you click its icon beside the clock. It opens on the monitor
+  where you clicked, or of the window in which you pressed the key. What comes by itself, such as an app that starts with Windows,
+  stays where it likes. So does a tab that you pull out of its window, and a small window that stays in front of all others, such
+  as a film beside your work. RustyBar settings > Apps > Everything else has other choices.
+- A window is put on its monitor before it can be seen, so it does not show on another one first. Two things are beyond that:
+  programs with administrator rights, whose windows no other program may move, and Windows' own question whether a program may
+  change your device.
 - Right-click a button > Always open on this monitor: new windows of that app go there however you start it. Only a
   click on the other bar still opens it on that bar's monitor.
 - Right-click a button > How it opens: on one monitor, on the one with the mouse or where it was last; in the middle,

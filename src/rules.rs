@@ -13,14 +13,14 @@ pub fn ruleFields() -> &'static [RuleField] {
         RuleField { key: "start", num: rule!(start), label: "Opened from Start or search", about: "Also from the Windows key.", choices: "On the monitor where Start was open|On the monitor with the mouse|On the main monitor|Where the app likes" },
         RuleField { key: "desktop", num: rule!(desktop), label: "Opened from the desktop or a folder", about: "Programs, and files that open in a new window.", choices: "On the monitor of the icon|On the main monitor|Where the app likes" },
         RuleField { key: "other", num: rule!(other), label: "Everything else", about: "Links, windows that other programs open, and apps that start with Windows.",
-            choices: "Where the app likes|On the monitor with the mouse|On the monitor of the window in use|On the main monitor|With the other windows of that app|Where the app was last" },
+            choices: "On the monitor where you opened it|On the monitor with the mouse|On the monitor of the window in use|On the main monitor|With the other windows of that app|Where the app was last|Where the app likes" },
         RuleField { key: "size", num: rule!(size), label: "A window that is brought to its monitor", about: "", choices: "Keeps its size and place|Goes to the middle|Fills the monitor" },
         RuleField { key: "insist", num: rule!(insist), label: "Apps that jump back", about: "Some apps move back to where they were while they start. RustyBar can bring them here again.", choices: "For a moment|For 10 seconds|Leave them" },
     ];
     &v
 }
 fn countOf(choices: &str) -> i32 { 1 + choices.bytes().filter(|&c| c == b'|').count() as i32 }
-pub fn rulesLoad() { match keptRead("rules.txt") { Kept::Busy => {} Kept::Text(t) => g_rules.set(rulesOf(&t)), _ => g_rules.set(Rules::default()) } }
+pub fn rulesLoad() { match keptRead("rules.txt") { Kept::Busy => return, Kept::Text(t) => g_rules.set(rulesOf(&t)), _ => g_rules.set(Rules::default()) } }
 pub fn rulesSave() -> bool { keptWrite("rules.txt", &rulesText(&g_rules.v())) }
 pub fn rulesOf(t: &WString) -> Rules {
     let mut r = Rules::default();
@@ -45,9 +45,9 @@ pub fn rulesText(r: &Rules) -> WString {
 
 pub fn appPlaces() -> &'static str { "As the app likes|In the middle|Fills the monitor|Left half|Right half|Upper half|Lower half" }
 // In the file: the monitor, and after it |place=2 and |strict=1 when they are set
-pub fn ruleOf(a: &App) -> AppRule {
+pub fn ruleOf(a: &App) -> AppRule { ruleFrom(&homeOf(a)) }
+pub fn ruleFrom(v: &WString) -> AppRule {
     let mut r = AppRule::default();
-    let v = homeOf(a);
     let mut bar = v.findc('|', 0);
     r.monitor = v.substrn(0, bar);
     while bar != NPOS {

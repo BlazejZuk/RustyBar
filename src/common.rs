@@ -11,14 +11,14 @@ pub use windows::Win32::Foundation::*;
 pub use windows::Win32::Graphics::Gdi::*;
 pub use windows::Win32::UI::WindowsAndMessaging::*;
 
-pub use crate::{access::*, apps::*, bar::*, boxes::*, calendar::*, canvas::*, clicks::*, config::*, copies::*, custom::*, design::*, designer::*, drop::*, effects::*, ending::*, files::*, follow::*, frames::*,
+pub use crate::{access::*, apps::*, ask::*, bar::*, boxes::*, calendar::*, canvas::*, clicks::*, config::*, copies::*, custom::*, design::*, designer::*, door::*, drop::*, effects::*, ending::*, files::*, follow::*, frames::*,
     jumplist::*, lang::*, launch::*, app::*, media::*, mixer::*, motion::*, notes::*, notify::*, oldname::*, own::*, panel::*, peek::*, pictures::*, places::*, popup::*, preview::*, render::*, rules::*,
-    shell::*, show::*, small::*, sound::*, status::*, tray::*, util::*};
+    shell::*, show::*, small::*, sound::*, status::*, tray::*, util::*, which::*};
 pub use crate::design_h::*;
 
 pub const APP_NAME: &str = "RustyBar";
 pub const APP_TITLE: &str = "RustyBar"; // shown to people; APP_NAME is for files and the registry
-pub const APP_VERSION: &str = "0.25";
+pub const APP_VERSION: &str = "0.29";
 
 /// std::shared_ptr<Gdiplus::Bitmap>
 pub type BitmapPtr = Option<Arc<Bitmap>>;
@@ -54,6 +54,9 @@ pub struct Win {
     pub iconIs: usize,      // the icon of the window that it was made from, 0 for one from elsewhere
     pub iconOld: bool,      // the window may have another one by now
     pub iconAt: u64,        // when it was last looked at
+    pub iconLike: bool,     // it shows the same as that of the program
+    pub iconKept: bool,     // it stays, whatever the window does
+    pub since: u64,         // when the window was first seen
     pub flash: bool,
     pub used: u64,          // when it was last in front
     pub moved: u64,         // when RustyBar or the mouse moved it last
@@ -80,6 +83,9 @@ pub struct AppRule {
     pub strict: bool,     // also when it is opened from the bar of another monitor
 }
 
+// ---- ask.rs
+pub const WM_ASKED: u32 = WM_APP + 10;
+
 // ---- launch.cpp
 pub const WM_STARTED: u32 = WM_APP + 7;
 
@@ -96,11 +102,12 @@ pub const HOTKEY_WIN_SHIFT: i32 = 3;
 pub const HOTKEY_OWN: i32 = 10; // own: and the next ones, for Ctrl + Alt + Shift + 1, 2, 3
 
 // ---- tray.cpp
+pub const WM_TRAY: u32 = WM_APP + 9;
 #[derive(Clone, Default)]
 pub struct TrayIcon {
     pub hwnd: HWND, pub id: u32, pub callback: u32, pub version: u32, pub guid: GUID,
     pub tip: WString, pub exe: WString, pub icon: BitmapPtr,
-    pub hidden: bool, pub promoted: bool, pub screen: RECT,
+    pub hidden: bool, pub promoted: bool,
 }
 
 // ---- status.cpp

@@ -675,7 +675,7 @@ fn wanted() -> Vec<Spec> {
         if s.d.none != 0 { s.d.autoHide = 1; } // for everything else it is a bar that hides itself and never comes out
     }
     let bars = windowsTaskbars();
-    let autoHide = windowsTaskbarAutoHides();
+    let autoHide = trayHides();
     for s in v.iter_mut() {
         let m = s.monRc;
         let mut thick = mulDiv(s.d.height, s.dpi as i32, 96);
@@ -793,18 +793,18 @@ pub fn barsDestroy() {
     previewClose();
     trayPopupClose();
     panelClose();
-    let old = barsTake(); // they stay whole until the last function that uses one is done
     g_covered.set(false);
-    for b in &old {
-        if { let b = b.get(); b.space_ == Space::AppBar } {
-            let mut d = APPBARDATA::default();
-            d.cbSize = size_of::<APPBARDATA>() as u32;
-            d.hWnd = b.wnd();
-            unsafe { SHAppBarMessage(ABM_REMOVE, &mut d); }
-        }
-        refuseDrops(b.wnd());
-        unsafe { let _ = DestroyWindow(b.wnd()); }
+    for b in &barsTake() { end(b); } // they stay whole until the last function that uses one is done
+}
+fn end(b: &BarRef) {
+    if { let b = b.get(); b.space_ == Space::AppBar } {
+        let mut d = APPBARDATA::default();
+        d.cbSize = size_of::<APPBARDATA>() as u32;
+        d.hWnd = b.wnd();
+        unsafe { SHAppBarMessage(ABM_REMOVE, &mut d); }
     }
+    refuseDrops(b.wnd());
+    unsafe { let _ = DestroyWindow(b.wnd()); }
 }
 
 /// In the middle of a click, which would be lost with the windows of the bars. The button that went down or up can still wait
@@ -826,39 +826,45 @@ pub fn barsSync() {
     keysSync();
     let v = wanted();
     let all = bars();
-    let every = |is: &dyn Fn(&Bar, &Spec) -> bool| v.len() == all.len() && all.iter().zip(&v).all(|(b, s)| is(&b.get(), s));
-    let still = every(&|b, s|
+    let still = |b: &Bar, s: &Spec|
         b.mon == s.mon && b.device == s.device && b.dpi == s.dpi && b.primary == s.primary &&
-        b.space_ == s.space && sameRect(&b.monRc, &s.monRc) && sameRect(&b.strip, &s.strip) && same(&b.d, &s.d));
-    if still || v.is_empty() { return; }
+        b.space_ == s.space && sameRect(&b.monRc, &s.monRc) && sameRect(&b.strip, &s.strip) && same(&b.d, &s.d);
+    if v.is_empty() || (v.len() == all.len() && all.iter().zip(&v).all(|(b, s)| still(&b.get(), s))) { return; }
     if clickWaits() { unsafe { SetTimer(Some(g_mainWnd.v()), 3, 30, None); } return; } // a little later is soon enough
-    // Only another design or another place on the same monitors: the windows stay, and everything moves over.
-    let keep = every(&|b, s|
+    // Only another design or another place on the same monitor: the window stays, and everything moves over.
+    let keep = |b: &Bar, s: &Spec|
         b.mon == s.mon && b.device == s.device && b.dpi == s.dpi && b.primary == s.primary && (b.space_ == s.space || (b.space_ != Space::AppBar && s.space != Space::AppBar)) &&
-        sameRect(&b.monRc, &s.monRc) && ((!blurs(&b.d) && !blurs(&s.d)) || onlyOpacity(&b.d, &s.d)) && b.d.edge == s.d.edge && b.d.autoHide == s.d.autoHide && b.d.none == s.d.none && b.down < 0);
-    if keep {
-        for (i, s) in v.iter().enumerate() {
-            let Some(bar) = barNo(i) else { break };
-            let moved = {
-                let b = &mut *bar.get();
-                let moved = !sameRect(&b.strip, &s.strip) || b.d.away != s.d.away;
-                b.strip = s.strip;
-                b.space_ = s.space;
-                b.d = s.d.clone();
-                b.theme = themeOf(&b.d);
-                b.gives = 0;
-                moved
-            };
-            if moved && s.space == Space::AppBar { reserve(&bar); }
-            repaint(&mut bar.get());
-        }
-        paceNew();
-        logf!("another design");
-        return;
+        sameRect(&b.monRc, &s.monRc) && ((!blurs(&b.d) && !blurs(&s.d)) || onlyOpacity(&b.d, &s.d)) && b.d.edge == s.d.edge && b.d.autoHide == s.d.autoHide && b.d.none == s.d.none && b.down < 0;
+    // One monitor's bar can need a new window while those of the others stay as they are.
+    let of = |s: &Spec| all.iter().find(|b| { let b = b.get(); still(&b, s) || keep(&b, s) }).cloned();
+    let stay: Vec<Option<BarRef>> = v.iter().map(of).collect();
+    if stay.iter().any(|b| b.is_none()) || v.len() != all.len() {
+        previewClose();
+        trayPopupClose();
+        panelClose();
+        for b in barsTake() { if !stay.iter().flatten().any(|s| s.wnd() == b.wnd()) { end(&b); } }
+        g_covered.set(stay.iter().flatten().any(|b| b.get().lowered));
+        refreshWindows();
+    } else { barsTake(); }
+    for (s, bar) in v.iter().zip(stay) { // in the order of the monitors
+        let Some(bar) = bar else { create(s); continue };
+        barAdd(bar.clone());
+        if still(&bar.get(), s) { continue; }
+        let moved = {
+            let b = &mut *bar.get();
+            let moved = !sameRect(&b.strip, &s.strip) || b.d.away != s.d.away;
+            b.strip = s.strip;
+            b.space_ = s.space;
+            b.d = s.d.clone();
+            b.theme = themeOf(&b.d);
+            b.gives = 0;
+            moved
+        };
+        if moved && s.space == Space::AppBar { reserve(&bar); }
+        repaint(&mut bar.get());
+        logf!("another design on the {}", monitorLabel(s.mon, true));
     }
-    barsDestroy();
-    refreshWindows();
-    for s in &v { create(s); }
+    paceNew();
     if !peeking() { hideWindowsTaskbars(); }
     barsRepaint();
 }

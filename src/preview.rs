@@ -69,7 +69,7 @@ fn paint(dc: HDC, c: &RECT) {
         g.DrawRectangle(&edge, 0, 0, c.right - 1, c.bottom - 1);
         for (i, k) in cells.iter().enumerate() {
             let hot = i as i32 == g_hot.v();
-            let icon = findWin(k.window).and_then(|w| w.icon.clone());
+            let icon = findWin(k.window).and_then(|w| iconOf(&w, 64));
             if hot && cells.len() > 1 {
                 let r = rc(k.rc.left + px(3), k.rc.top + px(3), k.rc.right - px(3), k.rc.bottom - px(3));
                 fillRound(&g, &r, px(5) as f32, theme.hover);
