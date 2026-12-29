@@ -118,7 +118,8 @@ unsafe fn windowsList(h: HWND) -> windows::core::Result<()> {
     }
 }
 /// play STEP ...: +a and -a hold and let go a key (a Alt, g the right one, s Shift, c Ctrl, w Windows), a number presses the key with that code, .300 waits,
-/// @X,Y moves the mouse, l and m click there, ? says what is in front and what the window for Alt + Tab lists, =CLASS waits for a window and says how long it took
+/// @X,Y moves the mouse, l and m click there, ? says what is in front and what the window for Alt + Tab lists, =CLASS waits for a window and says how long it took,
+/// % says the same shortly: RustyBar's window with its monitor and its list, that of Windows, or the title of the one in front and its state
 unsafe fn play(steps: &[WString]) {
     unsafe {
         let mut last = std::time::Instant::now();
@@ -137,6 +138,25 @@ unsafe fn play(steps: &[WString]) {
                     let there = || shown(&rest);
                     while there().is_none() && last.elapsed().as_millis() < 3000 { Sleep(1); }
                     Line::new().ls(&rest).t(&format!(" after {} ms\r\n", if there().is_some() { last.elapsed().as_millis() as i32 } else { -1 })).print();
+                }
+                b'%' => {
+                    let said = if let Some((h, a)) = shown(&w("RustyBar.Switch")).and_then(|_| speaker(&w("RustyBar.Switch"), 0)) {
+                        let mut r = RECT::default(); let _ = GetWindowRect(h, &mut r);
+                        let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+                        let _ = GetMonitorInfoW(MonitorFromPoint(POINT { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 }, MONITOR_DEFAULTTONEAREST), &mut i);
+                        let on = a.accFocus().ok().and_then(|f| wholeOf(&f)).unwrap_or(0);
+                        let names: Vec<String> = (1..=a.accChildCount().unwrap_or(0)).map(|n| format!("{}{}", if n == on { "*" } else { "" }, a.get_accName(&VARIANT::from(n)).unwrap_or_default())).collect();
+                        format!("{}: {}", if i.rcMonitor.left == 0 { "left" } else { "right" }, names.join(" "))
+                    } else {
+                        let h = GetForegroundWindow();
+                        let mut title = [0u16; 99]; GetWindowTextW(h, &mut title);
+                        match className(h) {
+                            c if c.isAt(0, 7, "TestApp") => format!("{}{}", WString::upTo0(&title), if IsZoomed(h).as_bool() { " max" } else if IsIconic(h).as_bool() { " min" } else { "" }),
+                            c if c == "XamlExplorerHostIslandWindow" => "Windows".into(),
+                            c => c.to_string(),
+                        }
+                    };
+                    Line::new().t(&format!("{said}\r\n")).print();
                 }
                 b'?' => {
                     let h = GetForegroundWindow();

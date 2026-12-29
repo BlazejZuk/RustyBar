@@ -81,6 +81,7 @@ pub struct Design {
     pub key1: i32, pub key2: i32, pub key3: i32, // what Ctrl + Alt + Shift + 1, 2 and 3 do, see kEmpty; for the whole PC
     pub volumeStep: i32, pub desktopOne: i32, // desktopOne: "show desktop" clears only the monitor of its bar; with one monitor Windows does it
     pub previewSize: i32, pub fullSize: i32, pub emptyMiddle: i32, pub startOn: i32, // startOn: the Windows key, 0 at the window in use, 1 at the mouse, 2 main monitor; counts for the whole PC
+    pub tabOn: i32, pub tabOne: i32, // Alt + Tab with several monitors: 0 opens where the mouse is, 1 at the window in use, 2 is left to Windows, for the whole PC; tabOne: only the windows of that monitor
     pub bring: i32, // a window that shows what was opened from this desktop comes here
     pub comeback: i32, // windows go back when this monitor was off and returns
     pub wheel: i32, pub twice: i32, // wheel: 0 nothing, 1 volume, 2 next window, 3 shows and minimizes the one under the mouse; twice: on empty space, see kEmpty in design.cpp
@@ -277,6 +278,8 @@ impl Default for Design { fn default() -> Self { Design {
     fullSize: 1,
     emptyMiddle: 0,
     startOn: 0,
+    tabOn: 0,
+    tabOne: 0,
     bring: 1,
     comeback: 1,
     wheel: 0,

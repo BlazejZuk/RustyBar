@@ -57,9 +57,9 @@ jobs:
         shell: powershell
         env: { GH_TOKEN: "${{ github.token }}" }
         run: ./test/windows/second.ps1 ${{ matrix.screens }}
-      - name: Windows' own
+      - name: Alt + Tab
         shell: powershell
-        run: ./test/windows/tabs.ps1 -Tools ./lab/examples ${{ matrix.screens }}
+        run: ./test/windows/tabs.ps1 -Print -Bar ./lab/RustyBar.exe -Tools ./lab/examples ${{ matrix.screens }}
   try:
     needs: build
     if: inputs.only == '' || inputs.only == 'windows'

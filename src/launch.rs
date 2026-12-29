@@ -220,7 +220,7 @@ fn appWindowsNow() -> BTreeSet<usize> {
 }
 
 /// All windows, the one in front first
-fn inOrder() -> Vec<HWND> {
+pub fn inOrder() -> Vec<HWND> {
     let mut v: Vec<HWND> = Vec::new();
     unsafe extern "system" fn one(h: HWND, p: LPARAM) -> BOOL { (*(p.0 as *mut Vec<HWND>)).push(h); TRUE }
     unsafe { let _ = EnumWindows(Some(one), LPARAM(&mut v as *mut Vec<HWND> as isize)); }

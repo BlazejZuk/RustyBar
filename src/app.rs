@@ -53,7 +53,7 @@ unsafe extern "system" fn onEvent(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32, 
     if ev == EVENT_OBJECT_SHOW || ev == EVENT_OBJECT_UNCLOAKED { launchOnShown(h); }
     if ev == EVENT_OBJECT_UNCLOAKED { launchStartShown(h); }
     if ev == EVENT_OBJECT_SHOW && className(h).isAt(0, 6, "Shell_") { barsTick(); } // Windows taskbar came back
-    if ev == EVENT_SYSTEM_FOREGROUND { launchOnForeground(h); setFlash(h, false); barsFullscreen(); if isNotificationCentre(h) { notifySeen(); } panelTick(); }
+    if ev == EVENT_SYSTEM_FOREGROUND { launchOnForeground(h); switchFront(h); setFlash(h, false); barsFullscreen(); if isNotificationCentre(h) { notifySeen(); } panelTick(); }
     if ev == EVENT_SYSTEM_MOVESIZEEND { launchForget(h); changeWin(h, |w| w.moved = GetTickCount64()); }
     // Most of these are menus, tooltips and parts of windows, which have no button.
     if ev == EVENT_OBJECT_NAMECHANGE || ev == EVENT_OBJECT_DESTROY || ev == EVENT_OBJECT_HIDE || ev == EVENT_OBJECT_CLOAKED { if findWin(h).is_none() { return; } }
@@ -100,6 +100,7 @@ unsafe fn tick() {
     let all = !g_calm.v() || { look.set(look.v().wrapping_add(1)); look.v() % 3 == 0 };
     if all { barsTick(); }
     momentTell(); // rules and monitors of apps can have changed
+    switchReady();
     turn.set(turn.v().wrapping_add(1));
     if turn.v() % 4 == 0 { if keptAnyBusy() && keptFree() { barsSettingsAgain(); } barsPreviewCheck(); barsSync(); }
     if turn.v() % 60 == 0 { keptTidy(); } // it asks Explorer; a change of the monitors has a message of its own
@@ -166,6 +167,7 @@ unsafe extern "system" fn mainProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_STATUS_CHANGED => { barsRepaint(); return LRESULT(0); }
         WM_FRAME => { framesStart(); barsFrame(); softFrame(); return LRESULT(0); }
         WM_ASKED => { if appsAnswered() { refreshSoon(); panelPaint(); barsRepaint(); } return LRESULT(0); }
+        WM_SWITCH => { switchSteps(); return LRESULT(0); }
         WM_TRAY => { trayNews(); return LRESULT(0); }
         WM_STARTED => { launchStarted(wp); return LRESULT(0); }
         WM_POWERBROADCAST => {
@@ -179,6 +181,7 @@ unsafe extern "system" fn mainProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let k = wp.0;
             if k == HOTKEY_WIN as usize { onWinKey(); }
             else if k == HOTKEY_WIN_SHIFT as usize { onWinNumber(true); }
+            else if k >= HOTKEY_TAB as usize && k < HOTKEY_TAB as usize + 4 { switchSteps(); }
             else if k >= HOTKEY_OWN as usize && k < HOTKEY_OWN as usize + 3 { barsOwnKey(k as i32 - HOTKEY_OWN); }
             else { requestExit(); }
             return LRESULT(0);
@@ -274,6 +277,7 @@ pub fn wWinMain(inst: HINSTANCE, _: PWSTR) -> i32 { // main.rs calls it
         statusStart();
         notifyStart();
         mediaStart();
+        switchReady();
         watchWinKey();
         let mut hooks: Vec<HWINEVENTHOOK> = Vec::new();
         let mut hook = |a: u32, b: u32| hooks.push(SetWinEventHook(a, b, None, Some(onEvent), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS));

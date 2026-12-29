@@ -12,7 +12,7 @@ use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitiali
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::{CreateProcessW, GetCurrentProcessId, GetExitCodeProcess, GetProcessId, OpenMutexW, OpenProcess, Sleep, TerminateProcess, WaitForSingleObject, INFINITE, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, STARTUPINFOW, SYNCHRONIZATION_SYNCHRONIZE};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, RegisterHotKey, SendInput, INPUT, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, RegisterHotKey, SendInput, INPUT, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MOD_NOREPEAT, MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT};
 use windows::Win32::UI::Shell::{IAppVisibility, IShellDispatch4, SHAppBarMessage, Shell, ABM_GETSTATE, ABS_AUTOHIDE, APPBARDATA};
 
 /// GetLastError() of a call that failed: the windows crate has taken it into its error
@@ -397,6 +397,7 @@ pub fn openSearch(mon: HMONITOR) {
 // and the same shortcut is registered as ours, which also gives us the right to put a window
 // in front. Every other shortcut, such as Win+E, is left alone. While a program that runs as
 // administrator is in front, Windows hides keys from us and its own behaviour stays.
+// The hook also hands over Alt + Tab, see switch.rs.
 const kKeyT: u32 = b'T' as u32;
 const kKeyB: u32 = b'B' as u32;
 static g_digits: Mutex<VecDeque<i32>> = Mutex::new(VecDeque::new()); // numbers pressed and not handled yet, and those two
@@ -405,6 +406,7 @@ fn press(keys: &[(u16, KEYBD_EVENT_FLAGS)]) -> bool {
     let in_: Vec<INPUT> = keys.iter().map(|k| keyInput(k.0, k.1)).collect();
     unsafe { SendInput(&in_, size_of::<INPUT>() as i32) as usize == in_.len() }
 }
+pub fn pressNothing() { press(&[(kMask, DOWN), (kMask, KEYEVENTF_KEYUP)]); }
 fn isDown(vk: u32) -> bool { unsafe { GetAsyncKeyState(vk as i32) as u16 & 0x8000 != 0 } }
 
 unsafe extern "system" fn keyHook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -422,6 +424,7 @@ unsafe extern "system" fn keyHook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT 
     if k.dwExtraInfo == kOurs { return CallNextHookEx(None, code, wp, lp); }
     let win = k.vkCode == LWIN || k.vkCode == RWIN;
     let up = k.flags.0 & LLKHF_UP.0 != 0;
+    if switchSees(k.vkCode, up, |k| isDown(k.0 as u32)) { return LRESULT(1); }
     if win && !up {
         // Whether it was already down is Windows' word, not ours: a key-up can be missed,
         // for example on the lock screen.
@@ -467,6 +470,9 @@ pub fn watchWinKey() {
         if let Err(e) = both {
             logf!("windows key stays with Windows: {}", lastError(&e));
             return;
+        }
+        for (i, with) in [MOD_ALT, MOD_ALT | MOD_SHIFT, MOD_ALT | MOD_CONTROL, MOD_ALT | MOD_CONTROL | MOD_SHIFT].into_iter().enumerate() { // for Alt + Tab, see switchSees
+            if let Err(e) = RegisterHotKey(Some(g_mainWnd.v()), HOTKEY_TAB + i as i32, with | MOD_NOREPEAT, kMask as u32) { logf!("no shortcut for alt + tab: {}", lastError(&e)); }
         }
     }
     // Its own thread, so that typing never waits for the bars.

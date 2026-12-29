@@ -6,9 +6,9 @@ use crate::render::fillShape;
 
 pub const kStage: (i32, i32) = (424, 160);
 /// How long one round takes, in seconds, and the moment that says most when nothing may move
-pub fn lasts(s: Story) -> f32 { match s { Story::HideWhen | Story::Group | Story::Comeback => 5.4, Story::Middle | Story::StartOn | Story::RuleSize => 3.8, _ => 4.8 } }
+pub fn lasts(s: Story) -> f32 { match s { Story::HideWhen | Story::Group | Story::Comeback => 5.4, Story::Middle | Story::StartOn | Story::TabOn | Story::RuleSize => 3.8, _ => 4.8 } }
 pub fn bestMoment(s: Story) -> f32 {
-    match s { Story::DesktopOne => 2.4, Story::StartOn => 2.6, Story::Comeback => 4.6, Story::Bring | Story::Middle | Story::RuleSize => 3.2, Story::AutoHide => 2.4, Story::HideWhen => 2.9, Story::Group => 2.5, Story::FullSize => 3.2, _ => 2.2 }
+    match s { Story::DesktopOne => 2.4, Story::StartOn | Story::TabOn | Story::TabOne => 2.6, Story::Comeback => 4.6, Story::Bring | Story::Middle | Story::RuleSize => 3.2, Story::AutoHide => 2.4, Story::HideWhen => 2.9, Story::Group => 2.5, Story::FullSize => 3.2, _ => 2.2 }
 }
 /// What there is to see, in words
 pub fn says(s: Story, variant: i32) -> &'static str {
@@ -17,6 +17,8 @@ pub fn says(s: Story, variant: i32) -> &'static str {
         Story::DesktopOne => one(&["All monitors are cleared, as Windows does it.", "Only the monitor of that bar is cleared."]),
         Story::AllMonitors => one(&["Each bar lists the windows on its own monitor.", "Every bar lists all windows, wherever they are."]),
         Story::StartOn => one(&["Start opens where you are working, even if the mouse is elsewhere.", "Start opens where the mouse is.", "Start always opens on the main monitor."]),
+        Story::TabOn => one(&["The windows to choose from appear where the mouse is.", "They appear where you are working, even if the mouse is elsewhere.", "They always appear on the main monitor."]),
+        Story::TabOne => one(&["The windows of both monitors are listed.", "Only the windows of the monitor with the mouse are listed."]),
         Story::Comeback => one(&["The windows stay where Windows has put them.", "The windows go back to their monitor by themselves."]),
         Story::Bring => one(&["The file opens on the monitor where its app already is.", "The window comes to the monitor where you opened the file."]),
         Story::AutoHide => one(&["The bar always stays where it is.", "The bar comes when the mouse touches the edge, and goes again."]),
@@ -146,6 +148,26 @@ impl Theatre<'_> {
         let tip = [PointF::new(cx, cy - 6.0 * turn), PointF::new(cx - 5.0, cy + 2.0 * turn), PointF::new(cx + 5.0, cy + 2.0 * turn)];
         self.g.FillPolygon(&SolidBrush::new(Color::rgb(255, 190, 40)), &tip);
     }
+    /// The windows to choose from with Alt + Tab, and the one that is chosen
+    fn tabs(&self, m: Box4, all: &[Color], at: f32, k: f32) {
+        if k <= 0.02 { return; }
+        let (w, h) = (26.0, 24.0);
+        let long = all.len() as f32 * (w + 5.0) + 5.0;
+        let r = [m[0] + (m[2] - long) / 2.0, m[1] + (m[3] - kBar - h - 12.0) / 2.0, long, h + 12.0];
+        self.fill(r, 4.0, seeing(Color::rgb(38, 41, 52), k));
+        self.line(r, 4.0, seeing(Color::rgb(96, 102, 122), k), 1.0);
+        for (i, c) in all.iter().enumerate() { self.window([r[0] + 5.0 + i as f32 * (w + 5.0), r[1] + 6.0, w, h], *c, k, true); }
+        self.line([r[0] + 2.5 + at * (w + 5.0), r[1] + 3.5, w + 5.0, h + 5.0], 3.5, seeing(Color::rgb(255, 214, 110), k), 2.0);
+    }
+    /// Two keys side by side, and how far each one is down
+    fn keys(&self, x: f32, y: f32, all: [(&str, f32); 2]) {
+        for (i, (name, down)) in all.into_iter().enumerate() {
+            let x = x + 32.0 * i as f32;
+            self.fill([x, y + 4.0, 29.0, 20.0], 4.0, Color::rgb(120, 125, 138));
+            self.fill([x, y + 3.0 * down, 29.0, 20.0], 4.0, if down > 0.4 { Color::rgb(255, 214, 110) } else { Color::rgb(244, 245, 249) });
+            self.text(name, [x - 4.0, y + 3.0 + 3.0 * down, 37.0, 15.0], 10.0, kInk);
+        }
+    }
     fn start(&self, m: Box4, k: f32) { // the menu, on its way up
         if k <= 0.0 { return; }
         let (w, h) = (58.0, 62.0);
@@ -216,6 +238,34 @@ pub fn paintStory(p: &Theatre, s: Story, v: i32, t: f32) {
             p.fill([200.0, 130.0, 24.0, 24.0], 4.0, Color::rgb(120, 125, 138));
             p.fill(r, 4.0, if down > 0.4 { Color::rgb(255, 214, 110) } else { Color::rgb(244, 245, 249) });
             for i in 0..4 { p.fill([r[0] + 6.5 + 6.0 * (i % 2) as f32, r[1] + 6.5 + 6.0 * (i / 2) as f32, 5.0, 5.0], 0.0, kInk); }
+        }
+        Story::TabOn => {
+            let all = [[8.0, 14.0, 130.0, 84.0], [147.0, 14.0, 130.0, 84.0], [286.0, 14.0, 130.0, 84.0]];
+            let to = match v { 0 => 2, 1 => 0, _ => 1 };
+            for (n, m) in all.into_iter().enumerate() {
+                p.monitor(m, 1.0);
+                if n == 0 { p.window(on(m, 18.0, 10.0, 92.0, 50.0), kBlue, 1.0, true); }
+                p.bar(m, &[btn(Color::rgb(110, 180, 255), false, 0.0), btn(if n == 0 { kBlue } else { kOrange }, n == 0, 0.0), btn(kGreen, false, 0.0)], 0.9, 0.0, 0.0);
+                if n == to { p.tabs(m, &[kBlue, kOrange, kGreen], 1.0 + way(t, 2.1, 0.2), during(t, 1.3, 3.2)); }
+                let name = ["The window in use", "The main monitor", "The mouse"][n];
+                p.text(name, [m[0] - 4.0, m[1] + m[3] + 6.0, m[2] + 8.0, 16.0], 11.0, if n == to { p.look.text } else { p.look.dim });
+            }
+            p.mouse((392.0 + 2.0 * (t * 1.7).sin(), 74.0 + 2.0 * (t * 1.3).cos()), &[], t);
+            p.keys(181.0, 126.0, [("Alt", during(t, 0.8, 3.2)), ("Tab", during(t, 1.1, 1.4) + during(t, 1.9, 2.2))]);
+        }
+        Story::TabOne => {
+            let pink = Color::rgb(222, 92, 150);
+            for (n, m) in [kLeft, kRight].into_iter().enumerate() {
+                let m = [m[0], 6.0, m[2], 112.0];
+                let c = [[kBlue, kOrange], [kGreen, pink]][n];
+                p.monitor(m, 1.0);
+                p.window(on(m, 12.0, 8.0, 100.0, 62.0), c[0], 1.0, false);
+                p.window(on(m, 78.0, 24.0, 102.0, 62.0), c[1], 1.0, n == 0);
+                p.bar(m, &[btn(c[0], false, 0.0), btn(c[1], n == 0, 0.0)], 0.9, 0.0, 0.0);
+                if n == 1 { let k = during(t, 1.3, 3.9); if yes { p.tabs(m, &[pink, kGreen], way(t, 2.4, 0.2), k); } else { p.tabs(m, &[kOrange, pink, kGreen, kBlue], 1.0 + way(t, 2.4, 0.2), k); } }
+            }
+            p.mouse((388.0 + 2.0 * (t * 1.7).sin(), 88.0 + 2.0 * (t * 1.3).cos()), &[], t);
+            p.keys(181.0, 128.0, [("Alt", during(t, 0.8, 3.9)), ("Tab", during(t, 1.1, 1.4) + during(t, 2.2, 2.5))]);
         }
         Story::Comeback => {
             let dark = way(t, 0.9, 0.2) * (1.0 - way(t, 2.6, 0.3));
