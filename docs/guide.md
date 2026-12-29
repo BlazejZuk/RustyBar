@@ -42,6 +42,12 @@ half a minute, it ends them, and they start again in the same way.
   button, Shift + Enter opens a new window of the app, and Shift + F10 or the menu key opens its menu (on buttons that are no app: the menu of the bar, with the settings of Windows that belong to the clock, the bell and the status icons on top). The arrow that points away from the edge of the screen
   opens the pictures of an app's windows, where Delete closes one. Hidden icons, sound, calendar and the list of notifications work with
   the same keys; Page Up and Page Down turn the volume in larger steps and the calendar by a month. Escape goes back, in the end to the window you came from.
+- Alt + Tab: with more than one monitor, the windows to choose from appear on the monitor where the mouse is; Windows would always show
+  them on the main one. The keys are the same: Tab goes on and Shift + Tab back, letting go of Alt opens the chosen window, and the arrow
+  keys, Delete (closes a window) and Escape work too. With Ctrl + Alt + Tab they stay open until you choose. You can also click a window, or close
+  it with its cross or the middle button. Behaviour > Keys has two settings for it: "Alt + Tab opens" can also mean the monitor
+  of the window in use, or leave it all to Windows; "Alt + Tab shows only the windows of its monitor" leaves out those of the others, for
+  every monitor or a single one. What you used last comes first, so a quick tap goes to the window from before.
 - Drag a file onto a button: open it with that app, on this monitor. Rest on the button of an open window
   first to bring it forward and drop the file inside. Drag a program or shortcut to a bar: pin it there.
 - Previews of apps that play music or video have previous, play and next buttons.
@@ -169,7 +175,8 @@ sixth in a day, it stays closed, leaves you the Windows taskbar and says so. Exi
   bell then stays, without a number, and opens Windows' notifications on the main monitor.
 - Buttons that an app adds to its own preview for anything but media do not show.
 - Windows does not let a normal program move windows that run as administrator, and while such a window
-  is in front the Windows key opens Start on the main monitor.
+  is in front the Windows key opens Start on the main monitor, and Alt + Tab is that of Windows. It also is while Start or its search is open.
+- RustyBar's Alt + Tab lists windows. The tabs of Edge, which Windows can list one by one, are not in it.
 
 Settings and a log (program names and positions, no window titles) are in %APPDATA%\RustyBar. Beside a file that was changed lies the
 version before, with `.old` at the end of its name. If a file is damaged, that one is used, and the damaged one is kept as `.damaged` at the next change.

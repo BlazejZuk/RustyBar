@@ -3,7 +3,7 @@
 //! Windows' own one still comes while a program with administrator rights is in front, because Windows hides its keys from us, and while Start is open,
 //! because then nobody else may come to the front.
 use crate::common::*;
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::Mutex;
 use windows::Win32::Graphics::Dwm::{DwmQueryThumbnailSourceSize, DwmRegisterThumbnail, DwmUnregisterThumbnail, DwmUpdateThumbnailProperties, DWM_THUMBNAIL_PROPERTIES, DWM_TNP_OPACITY, DWM_TNP_RECTDESTINATION, DWM_TNP_VISIBLE};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -14,14 +14,29 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, TrackMouseEv
 
 // ---- the keys, on the thread of the hook ------------------------------------------------
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Step { Begin { back: bool, stays: bool }, Next(bool), Key(VIRTUAL_KEY), LetGo }
+enum Step { Begin { back: bool, stays: bool, at: u64 }, Next(bool), Key(VIRTUAL_KEY), LetGo }
 static g_steps: Mutex<VecDeque<Step>> = Mutex::new(VecDeque::new()); // pressed, and not handled by the bars yet
+static g_asked: AtomicU64 = AtomicU64::new(0);       // since when the first of them waits
 static g_ready: AtomicBool = AtomicBool::new(false); // Alt + Tab is ours
 static g_on: AtomicBool = AtomicBool::new(false);    // our window is open or about to come: the keys below are ours too
 static g_stays: AtomicBool = AtomicBool::new(false); // with Ctrl it stays open when Alt is let go
 const kKeys: [VIRTUAL_KEY; 8] = [VK_ESCAPE, VK_RETURN, VK_SPACE, VK_DELETE, VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN];
 
-fn say(s: Step) { g_steps.lock().unwrap().push_back(s); }
+const kHangs: u64 = 1000; // ms without an answer: the bars hang, and Windows shall do it
+
+fn say(s: Step) {
+    let mut all = g_steps.lock().unwrap();
+    if all.is_empty() { g_asked.store(ticks(), SeqCst); }
+    all.push_back(s);
+}
+fn theyHang() -> bool {
+    let mut all = g_steps.lock().unwrap();
+    if all.is_empty() || ticks() - g_asked.load(SeqCst) < kHangs { return false; }
+    all.clear();
+    g_on.store(false, SeqCst);
+    g_stays.store(false, SeqCst);
+    true
+}
 fn wakeBars() { unsafe { let _ = PostMessageW(Some(g_mainWnd.v()), WM_SWITCH, WPARAM(0), LPARAM(0)); } }
 /// Start, its search and Windows' own window for this let nobody else come to the front
 fn windowsHasIt() -> bool { let c = className(unsafe { GetForegroundWindow() }); c == "Windows.UI.Core.CoreWindow" || c == "XamlExplorerHostIslandWindow" }
@@ -36,6 +51,7 @@ pub fn switchSees(key: u32, up: bool, down: impl Fn(VIRTUAL_KEY) -> bool) -> boo
     let alt = down(VK_MENU);
     if !alt && !g_stays.load(SeqCst) { g_on.store(false, SeqCst); } // letting go of it can be missed, for example on the lock screen
     let on = g_on.load(SeqCst);
+    if (on || key_ == VK_TAB && alt) && theyHang() { return false; }
     if key_ == VK_TAB {
         let back = down(VK_SHIFT);
         if on { say(Step::Next(back)); }
@@ -44,7 +60,7 @@ pub fn switchSees(key: u32, up: bool, down: impl Fn(VIRTUAL_KEY) -> bool) -> boo
             let stays = down(VK_CONTROL);
             g_stays.store(stays, SeqCst);
             g_on.store(true, SeqCst);
-            say(Step::Begin { back, stays });
+            say(Step::Begin { back, stays, at: ticks() });
             pressNothing(); // a shortcut of ours: it gives us the right to put a window in front, and Alt alone does not open the menu of the program
         }
     } else if on && kKeys.contains(&key_) {
@@ -141,7 +157,7 @@ pub fn switchSteps() {
     loop {
         let Some(s) = g_steps.lock().unwrap().pop_front() else { break };
         match s {
-            Step::Begin { back, stays } => begin(back, stays),
+            Step::Begin { back, stays, at } => if ticks() - at < kHangs { begin(back, stays) }, // later nobody expects it any more
             _ if !g_open.v() || !g_to.v().0.is_null() => {}
             Step::Next(back) => next(back),
             Step::LetGo => go(),

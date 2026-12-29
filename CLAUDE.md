@@ -81,6 +81,10 @@ Windows is the only target. Linux is just where Claude compiles and tests it.
   in the lab with the real ones.
 - A folder that opens with a file selected (`/select`, "Show in folder") can lose that selection when its window crosses to another scaling before it is shown, now and then also without
   RustyBar. Crossing after it is shown keeps it, but takes 0.3 s longer. In tests select the file (`select` in `examples/flash.rs`) before Enter.
+- Alt + Tab is our own window with several monitors (`src/switch.rs`), because Windows opens its own on the main monitor whatever one does. The keyboard hook takes the keys (`switchSees`)
+  and queues steps for the bars; if those hang, Windows gets the keys back. Its window comes to the front, as Windows' own does, and stays unseen for a moment after the
+  choice: destroyed at once, Windows puts any window in front. The order is that of use (`g_used`), also for minimized windows. `test/tabs.sh` tries it, `test/windows/tabs.ps1` on real Windows
+  (Actions > Lab, "tabs"), where Windows' own takes over while Start is open or a program with administrator rights is in front.
 - Bring a minimized window back only through `activateWindow` in `launch.rs`: SW_RESTORE asked twice takes a maximized window out of that state.
   `test/states.sh` tries that with slow apps, and "show desktop" at the outermost pixel. Wine does not tell other programs whether a minimized window was maximized.
 - Without a mouse: in the settings window every control is a stop (`src/designer/stops.rs`): `clicked` makes one, `stop`, `called` and `label` name it, `together` makes a group

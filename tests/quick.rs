@@ -502,3 +502,25 @@ fn aDriveThatDoesNotAnswerHoldsUpNobody() {
     askLater(HWND::default(), u64::MAX);
     assert_eq!(all, ["c: after 900", "d0: after 700", "d1: after 700", "d2: after 700"]);
 }
+
+#[test]
+fn whatAltTabShowsHasRoom() {
+    let sz = |cx, cy| SIZE { cx, cy };
+    for (most, high, dpi) in [(sz(1689, 907), 205, 96), (sz(3379, 1814), 410, 144), (sz(1126, 672), 152, 96), (sz(950, 1612), 364, 96)] { // the last one stands upright
+        let px = |v: i32| v * dpi / 96;
+        for n in 1..=120 {
+            let sizes: Vec<SIZE> = (0..n).map(|i| match i % 5 { 0 => sz(1920, 1032), 1 => sz(700, 1400), 2 => sz(0, 0), 3 => sz(5000, 90), _ => sz(400, 300) }).collect();
+            let l = switchLaid(&sizes, most, high, px);
+            assert_eq!(l.cells.len(), n);
+            assert!(l.size.cx <= most.cx && l.size.cy <= most.cy, "{n} windows need {}x{} of {}x{}", l.size.cx, l.size.cy, most.cx, most.cy);
+            for (i, (r, p)) in l.cells.iter().enumerate() {
+                assert!(r.left >= 0 && r.top >= 0 && r.right <= l.size.cx && r.bottom <= l.size.cy && r.right - r.left >= px(60) && r.bottom - r.top >= px(30), "{i} of {n} lies at {r:?}");
+                assert!(isEmpty(p) || p.left >= r.left && p.right <= r.right && p.top >= r.top && p.bottom <= r.bottom, "the picture of {i} of {n} lies at {p:?} in {r:?}");
+                for (o, _) in &l.cells[..i] { assert!(o.right <= r.left || r.right <= o.left || o.bottom <= r.top || r.bottom <= o.top, "{i} of {n} lies on another"); }
+            }
+            if n <= 6 { assert!(l.cells.iter().all(|c| !isEmpty(&c.1)), "{n} windows have pictures"); }
+        }
+    }
+    let l = switchLaid(&[sz(1920, 1080), sz(960, 1080)], sz(1689, 907), 205, |v| v);
+    assert!(l.cells[0].1.bottom - l.cells[0].1.top == 205 && l.cells[1].1.right - l.cells[1].1.left == 182, "pictures keep the shape of their windows");
+}

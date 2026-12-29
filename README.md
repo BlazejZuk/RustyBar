@@ -76,7 +76,7 @@ If you used Multi-bar before, [your settings come along](#from-multi-bar-to-rust
 
 - It is a young project. It has been in use on a real PC with two monitors, but only for a short time; three and four monitors were tried only on simulated ones.
 - Windows has no official way to replace its taskbar, so a Windows update can break parts of RustyBar.
-- To do its work it notices the Windows key, clicks outside its own small windows, and which windows are open. All of that stays on your PC.
+- To do its work it notices the Windows key, Alt + Tab, clicks outside its own small windows, and which windows are open. All of that stays on your PC.
 - Settings and a log are in `%APPDATA%\RustyBar`. The log has names of programs, but no window titles.
 - To remove it, switch off "Start with Windows" if you used it, choose Exit, and delete its folder and `%APPDATA%\RustyBar`.
 
