@@ -33,7 +33,7 @@ half a minute, it ends them, and they start again in the same way.
   The designer (Tray and extras > Status icons open) can make it the standard on every bar.
   Right-click them for the same panel, and for the sound and network settings of Windows.
 - Clock: a click opens Windows' notifications and calendar. Windows shows them on the main monitor only, so the other
-  bars open a calendar of their own there, with week numbers; point at a day to see how far away it is.
+  bars open a calendar of their own there; point at a day to see how far away it is.
 - Windows key: Start opens on the monitor of the window you are using, with its bar, also over full-screen apps.
 - Windows key + 1 to 9: the first nine apps on the bar of the monitor you are using. Press again for the
   app's next window; add Shift for a new window.
