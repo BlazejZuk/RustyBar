@@ -10,7 +10,7 @@ function at($x, $y) { "@$([int]($x * $k)),$([int]($y * $k))" }
 function on($x, $y) { & $p click ([int]($x * $k)) ([int]($y * $k)); Start-Sleep -Milliseconds 300 }
 function play { (& $p play @args) -join ' | ' }
 # GitHub's Windows 11 is not set up yet, and what does that comes to the front now and then
-function alone { Get-Process WWAHost, wsl, Copilot, UserOOBEBroker, CloudExperienceHost* -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "ending $($_.Name)"; Stop-Process $_ -Force }; & $p hide CASCADIA_HOSTING_WINDOW_CLASS ConsoleWindowClass '#32770' Shell_OOBEProxy UserOOBEWindowClass }
+function alone { Get-Process WWAHost, wsl, copilotapp, UserOOBEBroker, CloudExperienceHost* -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "ending $($_.Name)"; Stop-Process $_ -Force }; & $p hide CASCADIA_HOSTING_WINDOW_CLASS ConsoleWindowClass '#32770' Shell_OOBEProxy UserOOBEWindowClass }
 function order { alone; on 200 300; on 850 300; on 2120 300; on 2770 300 } # Four was used last, then Three, Two, One
 $left = at 300 700; $right = at 2220 700
 if (!$Bar) {
