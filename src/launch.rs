@@ -597,6 +597,7 @@ pub fn isSplash(h: HWND) -> bool {
         let (style, ex) = (GetWindowLongPtrW(h, GWL_STYLE) as u32, GetWindowLongPtrW(h, GWL_EXSTYLE) as u32);
         let owner = GetWindow(h, GW_OWNER).unwrap_or_default();
         if style & WS_CHILD.0 != 0 || style & WS_CAPTION.0 == WS_CAPTION.0 || ex & (WS_EX_NOACTIVATE.0 | WS_EX_TRANSPARENT.0) != 0 || (!owner.0.is_null() && IsWindowVisible(owner).as_bool()) { return false; }
+        if pidOf(h) == GetCurrentProcessId() { return false; } // ours lie where they belong: that for Alt + Tab, soon after the start
         if GetWindowRect(h, &mut r).is_err() || !infoOf(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut mi) { return false; }
     }
     let middle = |m: &RECT| ((r.left + r.right) - (m.left + m.right)).abs() * 12 <= m.right - m.left && ((r.top + r.bottom) - (m.top + m.bottom)).abs() * 12 <= m.bottom - m.top;
