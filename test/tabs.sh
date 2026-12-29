@@ -42,7 +42,7 @@ set -- $(cell Five); p move $(($1+40)) $(($2+40)); sleep .3; shot $PFX/tab_hot.p
 set -- $(cell Four); p click $(($1+$3/2)) $(($2+$4/2)) m; sleep 1; check "and the middle button" "$(sw) $(has)" "0 *Two Three"
 x key Return; sleep .6; check "what is left can be chosen" "$(sw)|$(fg)" "|Two"
 app 'C:\t\left.exe' One 50 100 w=400 h=300; p min Two; sleep .5; p click 200 300; p move 200 600; hold; check "a minimized window keeps its place" "$(has)" "One *Two Three"; go; sleep .4; check "and comes back" "$(fg) $(st Two)" "Two normal fg"
-bar; p click 750 700; p move 1500 600; hold; check "it stays where the mouse is soon after a click elsewhere" "$(sw)" 1280; x key Escape; go
+rm -f "$CFG/rules.txt"; bar; p click 750 700; p move 1500 600; hold; check "just after the start it is no picture that a program shows meanwhile, and stays there" "$(sw)" 1280; x key Escape; go; echo other=6 > "$CFG/rules.txt"
 bar 'tabOn=1\n'; p click 1480 300; p move 200 600; hold; check "it can open where the window in use is" "$(sw)" 1280; x key Escape; go
 bar 'tabOn=2\n'; p move 1500 600; hold; check "or be left to Windows" "$(sw)|$(fg)" "|Three"; go
 bar "tabOne=0\n$(monitor 1 | sed 's/^monitor=/monitor: /;s/\\/\\\\/g')\nrustybar design 1\nlabels=0\ntabOne=1\n"; p move 1500 600; hold; check "one monitor can have its own windows only" "$(sw) $(has)" "1280 *Three"; x key Escape; go
