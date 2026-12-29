@@ -98,14 +98,20 @@ unsafe fn windowsList(h: HWND) -> windows::core::Result<()> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let u: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)?;
-        let all = u.ElementFromHandle(h)?.FindAll(TreeScope_Descendants, &u.CreateTrueCondition()?)?;
         let mut names = vec![];
-        for i in 0..all.Length()? {
+        for _ in 0..12 { // they come one after the other
+          let all = u.ElementFromHandle(h)?.FindAll(TreeScope_Descendants, &u.CreateTrueCondition()?)?;
+          let had = names.len();
+          names.clear();
+          for i in 0..all.Length()? {
             let e = all.GetElement(i)?;
             if e.CurrentControlType()? != UIA_ListItemControlTypeId { continue; }
             let on = e.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId).and_then(|p| p.CurrentIsSelected()).is_ok_and(|b| b.as_bool());
             let r = e.CurrentBoundingRectangle()?;
             names.push(format!("{}{} at {},{} {}x{}", if on { "*" } else { "" }, e.CurrentName()?, r.left, r.top, r.right - r.left, r.bottom - r.top));
+          }
+          if had > 0 && names.len() == had { break; }
+          Sleep(150);
         }
         Line::new().t(&format!("  {}\r\n", names.join(" | "))).print();
         Ok(())
@@ -128,7 +134,7 @@ unsafe fn play(steps: &[WString]) {
                 b'@' => { let y = rest.findc(',', 0) + 1; to(rest.toi(), rest.substr(y).toi()); }
                 b'l' | b'm' => { let d = if c == b'm' { MOUSEEVENTF_MIDDLEDOWN } else { MOUSEEVENTF_LEFTDOWN }; mouse(d); Sleep(30); mouse(MOUSE_EVENT_FLAGS(d.0 * 2)); }
                 b'=' => {
-                    let there = || EnumFind(&rest);
+                    let there = || shown(&rest);
                     while there().is_none() && last.elapsed().as_millis() < 3000 { Sleep(1); }
                     Line::new().ls(&rest).t(&format!(" after {} ms\r\n", if there().is_some() { last.elapsed().as_millis() as i32 } else { -1 })).print();
                 }
@@ -145,7 +151,8 @@ unsafe fn play(steps: &[WString]) {
         }
     }
 }
-unsafe fn EnumFind(class: &WString) -> Option<HWND> {
+/// A window of that class that can be seen
+unsafe fn shown(class: &WString) -> Option<HWND> {
     unsafe {
         let mut h = HWND::default();
         loop { h = FindWindowExW(None, Some(h), &class.h(), PCWSTR::null()).ok()?; if IsWindowVisible(h).as_bool() { return Some(h); } }
@@ -157,9 +164,11 @@ fn main() {
     let m = &v[1];
     let n = |i: usize| v[i].toi();
     unsafe {
+        let _ = windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         if *m == "list" { let _ = EnumWindows(Some(list), LPARAM(0)); }
         if *m == "access" { access(&v); }
         if *m == "play" { play(&v[2..]); }
+        if *m == "hide" { for t in &v[2..] { while let Some(h) = shown(t) { let _ = ShowWindow(h, SW_HIDE); } } } // hide CLASS ...: every window of these classes
         if *m == "min" { let _ = ShowWindow(FindWindowW(wz!("TestApp"), &v[2].h()).unwrap_or_default(), SW_MINIMIZE); }
         if *m == "press" || *m == "reach" { ask(&v, *m == "press"); }
         if *m == "mons" { let _ = EnumDisplayMonitors(None, None, Some(mons), LPARAM(0)); }
