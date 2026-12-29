@@ -59,7 +59,10 @@ jobs:
         run: ./test/windows/second.ps1 ${{ matrix.screens }}
       - name: Alt + Tab
         shell: powershell
-        run: ./test/windows/tabs.ps1 -Print -Bar ./lab/RustyBar.exe -Tools ./lab/examples ${{ matrix.screens }}
+        # Windows 11 there opens a window for wsl now and then, which would be in the lists
+        run: |
+          New-Item 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe' -Force | New-ItemProperty -Name Debugger -Value systray.exe | Out-Null
+          ./test/windows/tabs.ps1 -Print -Bar ./lab/RustyBar.exe -Tools ./lab/examples ${{ matrix.screens }}
   try:
     needs: build
     if: inputs.only == '' || inputs.only == 'windows'

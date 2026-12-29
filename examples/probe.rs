@@ -146,7 +146,9 @@ unsafe fn play(steps: &[WString]) {
                         let _ = GetMonitorInfoW(MonitorFromPoint(POINT { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 }, MONITOR_DEFAULTTONEAREST), &mut i);
                         let on = a.accFocus().ok().and_then(|f| wholeOf(&f)).unwrap_or(0);
                         let names: Vec<String> = (1..=a.accChildCount().unwrap_or(0)).map(|n| format!("{}{}", if n == on { "*" } else { "" }, a.get_accName(&VARIANT::from(n)).unwrap_or_default())).collect();
-                        format!("{}: {}", if i.rcMonitor.left == 0 { "left" } else { "right" }, names.join(" "))
+                        let m = i.rcMonitor;
+                        let off = (r.left - m.left - (m.right - r.right)).abs() + (r.top - m.top - (m.bottom - r.bottom)).abs(); // it belongs into the middle
+                        format!("{}{}: {}", if m.left == 0 { "left" } else { "right" }, if off > 4 { format!(" ({},{},{},{} on {},{},{},{})", r.left, r.top, r.right, r.bottom, m.left, m.top, m.right, m.bottom) } else { String::new() }, names.join(" "))
                     } else {
                         let h = GetForegroundWindow();
                         let mut title = [0u16; 99]; GetWindowTextW(h, &mut title);

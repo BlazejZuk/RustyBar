@@ -10,7 +10,7 @@ function at($x, $y) { "@$([int]($x * $k)),$([int]($y * $k))" }
 function on($x, $y) { & $p click ([int]($x * $k)) ([int]($y * $k)); Start-Sleep -Milliseconds 300 }
 function play { (& $p play @args) -join ' | ' }
 # GitHub's Windows 11 is not set up yet, and what does that comes to the front now and then
-function alone { Get-Process WWAHost, wsl, UserOOBEBroker, CloudExperienceHost* -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "ending $($_.Name)"; Stop-Process $_ -Force }; & $p hide CASCADIA_HOSTING_WINDOW_CLASS ConsoleWindowClass '#32770' Shell_OOBEProxy UserOOBEWindowClass }
+function alone { Get-Process WWAHost, wsl, Copilot, UserOOBEBroker, CloudExperienceHost* -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "ending $($_.Name)"; Stop-Process $_ -Force }; & $p hide CASCADIA_HOSTING_WINDOW_CLASS ConsoleWindowClass '#32770' Shell_OOBEProxy UserOOBEWindowClass }
 function order { alone; on 200 300; on 850 300; on 2120 300; on 2770 300 } # Four was used last, then Three, Two, One
 $left = at 300 700; $right = at 2220 700
 if (!$Bar) {
@@ -41,6 +41,8 @@ check 'and back again' (play '+a' 9 '-a' .400 '%') 'Two'
 check 'ten quick ones as well' (play '+a' 9 '-a' .150 '+a' 9 '-a' .150 '+a' 9 '-a' .150 '+a' 9 '-a' .150 '+a' 9 '-a' .150 '+a' 9 '-a' .150 '+a' 9 '-a' .150 '+a' 9 '-a' .150 '+a' 9 '-a' .150 '+a' 9 '-a' .400 '%') 'Two'
 check 'Escape leaves everything as it was' (play '+a' 9 9 .400 27 .300 '%' '-a' .300 '%') 'Two | Two'
 check 'the right Alt key does the same' (play $left '+g' 9 .600 '%' '-g' .400 '%') 'left: Two *One Three Four | One'
+$wrong = 1..16 | ForEach-Object { $side = ('right', 'left')[$_ % 2]; $r = play (($right, $left)[$_ % 2]) '+a' 9 .250 '%' 27 '-a' .100; if ($r -notlike "${side}: *") { $r } }
+check 'sixteen times where the mouse is, and in the middle' "$wrong" ''
 "when it shows: $(1..5 | ForEach-Object { play '+a' 9 '=RustyBar.Switch' .200 27 '-a' .200 })"
 # minimized and maximized
 on 850 300; & $p min Two; Start-Sleep 1
@@ -70,5 +72,5 @@ $m = & $p play $left '+c' '+a' 9 '-a' '-c' .600; picture left 0; & $p play 27 .3
 Get-Process testapp | Where-Object { $_.MainWindowTitle -in 'Three', 'Four' } | Stop-Process -Force; Start-Sleep 1
 check 'a monitor without windows' (play $right '+a' 9 .600 '%' '-a' .400 '%') 'right:  | One'
 Stop-Process -Name $name -Force; Get-Process testapp | Stop-Process -Force
-"$script:pass passed, $script:fail failed"; Get-Content "$env:RUSTYBAR_HOME\log.txt" | Where-Object { $_ -match 'alt \+ tab|shared data|could not|stood still|crash|---' }
+"$script:pass passed, $script:fail failed"; Get-Content "$env:RUSTYBAR_HOME\log.txt"
 exit [int]($script:fail -gt 0)
