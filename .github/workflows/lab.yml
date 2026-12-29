@@ -2,6 +2,10 @@
 name: Lab
 on:
   workflow_dispatch: # by hand: Actions > Lab > Run workflow
+    inputs:
+      only:
+        description: "Only one part: windows (what opens where, icons) or tabs (Alt + Tab)"
+        default: ""
 permissions:
   contents: read
 env:
@@ -33,8 +37,32 @@ jobs:
             target/release/examples/testapp.exe
             target/release/examples/probe.exe
           retention-days: 1
+  tabs:
+    needs: build
+    if: inputs.only == '' || inputs.only == 'tabs'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-11-arm]
+        screens: ["", "-W 3840 -H 2160 -Scales 150,175"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with: { name: lab, path: lab }
+      - name: Two monitors
+        shell: powershell
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: ./test/windows/second.ps1 ${{ matrix.screens }}
+      - name: Windows' own
+        shell: powershell
+        run: ./test/windows/tabs.ps1 -Tools ./lab/examples
   try:
     needs: build
+    if: inputs.only == '' || inputs.only == 'windows'
     strategy:
       fail-fast: false
       matrix:

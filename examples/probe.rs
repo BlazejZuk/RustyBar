@@ -5,6 +5,7 @@
 // probe crash CLASS     lets the program of that window run into memory that is not there, as a real fault does
 // probe during X Y TITLE A B: a click while that window comes to the front (below)
 // probe keys CODE ...    presses keys one after the other, by their number; s, c, w, a before it for Shift, Ctrl, Windows, Alt
+// probe play STEP ...    holds and presses keys as a hand does, all in one go (below)
 // probe pid CLASS       the number of the program that window belongs to
 // probe access CLASS [N]  what a screen reader gets to know about the first window of that class, or the Nth from 0: number|role|state|name|value|about|rect
 // probe press CLASS N NAME  presses the button with that name there, as a screen reader does;  probe reach ... brings the keyboard to it
@@ -13,9 +14,9 @@ use rb::common::*;
 use std::io::Write;
 use std::os::windows::ffi::OsStrExt;
 use windows::core::{w as wz, Interface, BOOL, BSTR};
-use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::Variant::VARIANT;
-use windows::Win32::UI::Accessibility::{AccessibleObjectFromWindow, IAccessible, SELFLAG_TAKEFOCUS};
+use windows::Win32::UI::Accessibility::{AccessibleObjectFromWindow, CUIAutomation, IAccessible, IUIAutomation, IUIAutomationSelectionItemPattern, TreeScope_Descendants, UIA_ListItemControlTypeId, UIA_SelectionItemPatternId, SELFLAG_TAKEFOCUS};
 use windows::Win32::System::Threading::{CreateRemoteThread, OpenProcess, Sleep, PROCESS_ALL_ACCESS};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
@@ -92,6 +93,64 @@ unsafe fn ask(v: &[WString], press: bool) {
         Line::new().t("not there\r\n").print();
     }
 }
+/// What Windows' own window for Alt + Tab lists, the chosen one with a star
+unsafe fn windowsList(h: HWND) -> windows::core::Result<()> {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let u: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)?;
+        let all = u.ElementFromHandle(h)?.FindAll(TreeScope_Descendants, &u.CreateTrueCondition()?)?;
+        let mut names = vec![];
+        for i in 0..all.Length()? {
+            let e = all.GetElement(i)?;
+            if e.CurrentControlType()? != UIA_ListItemControlTypeId { continue; }
+            let on = e.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId).and_then(|p| p.CurrentIsSelected()).is_ok_and(|b| b.as_bool());
+            let r = e.CurrentBoundingRectangle()?;
+            names.push(format!("{}{} at {},{} {}x{}", if on { "*" } else { "" }, e.CurrentName()?, r.left, r.top, r.right - r.left, r.bottom - r.top));
+        }
+        Line::new().t(&format!("  {}\r\n", names.join(" | "))).print();
+        Ok(())
+    }
+}
+/// play STEP ...: +a and -a hold and let go a key (a Alt, g the right one, s Shift, c Ctrl, w Windows), a number presses the key with that code, .300 waits,
+/// @X,Y moves the mouse, l and m click there, ? says what is in front and what the window for Alt + Tab lists, =CLASS waits for a window and says how long it took
+unsafe fn play(steps: &[WString]) {
+    unsafe {
+        let mut last = std::time::Instant::now();
+        for t in steps {
+            let (c, rest) = (t[0] as u8, t.substr(1));
+            match c {
+                b'+' | b'-' => {
+                    let k = match rest[0] as u8 { b'a' => VK_LMENU, b'g' => VK_RMENU, b's' => VK_SHIFT, b'c' => VK_CONTROL, _ => VK_LWIN };
+                    keybd_event(k.0 as u8, 0, if c == b'-' { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, 0);
+                    Sleep(15);
+                }
+                b'.' => Sleep(rest.toi() as u32),
+                b'@' => { let y = rest.findc(',', 0) + 1; to(rest.toi(), rest.substr(y).toi()); }
+                b'l' | b'm' => { let d = if c == b'm' { MOUSEEVENTF_MIDDLEDOWN } else { MOUSEEVENTF_LEFTDOWN }; mouse(d); Sleep(30); mouse(MOUSE_EVENT_FLAGS(d.0 * 2)); }
+                b'=' => {
+                    let there = || EnumFind(&rest);
+                    while there().is_none() && last.elapsed().as_millis() < 3000 { Sleep(1); }
+                    Line::new().ls(&rest).t(&format!(" after {} ms\r\n", if there().is_some() { last.elapsed().as_millis() as i32 } else { -1 })).print();
+                }
+                b'?' => {
+                    let h = GetForegroundWindow();
+                    let mut r = RECT::default(); let _ = GetWindowRect(h, &mut r);
+                    let mut title = [0u16; 99]; GetWindowTextW(h, &mut title);
+                    Line::new().t("front: ").ls(&className(h)).t("|").ls(&WString::upTo0(&title)).t(&format!("|{},{},{},{}\r\n", r.left, r.top, r.right, r.bottom)).print();
+                    if className(h) == "RustyBar.Switch" { access(&[w(""), w(""), w("RustyBar.Switch")]); }
+                    else if !className(h).isAt(0, 7, "TestApp") { if let Err(e) = windowsList(h) { Line::new().t(&format!("  no list: {e}\r\n")).print(); } }
+                }
+                _ => { let k = t.toi() as u8; last = std::time::Instant::now(); keybd_event(k, 0, KEYBD_EVENT_FLAGS(0), 0); Sleep(20); keybd_event(k, 0, KEYEVENTF_KEYUP, 0); Sleep(20); }
+            }
+        }
+    }
+}
+unsafe fn EnumFind(class: &WString) -> Option<HWND> {
+    unsafe {
+        let mut h = HWND::default();
+        loop { h = FindWindowExW(None, Some(h), &class.h(), PCWSTR::null()).ok()?; if IsWindowVisible(h).as_bool() { return Some(h); } }
+    }
+}
 fn main() {
     let v: Vec<WString> = std::env::args_os().map(|a| WString(a.encode_wide().collect())).collect();
     let c = v.len();
@@ -100,6 +159,8 @@ fn main() {
     unsafe {
         if *m == "list" { let _ = EnumWindows(Some(list), LPARAM(0)); }
         if *m == "access" { access(&v); }
+        if *m == "play" { play(&v[2..]); }
+        if *m == "min" { let _ = ShowWindow(FindWindowW(wz!("TestApp"), &v[2].h()).unwrap_or_default(), SW_MINIMIZE); }
         if *m == "press" || *m == "reach" { ask(&v, *m == "press"); }
         if *m == "mons" { let _ = EnumDisplayMonitors(None, None, Some(mons), LPARAM(0)); }
         if *m == "put" { // put <title> <x> <y> <1 normal, 3 maximized, 6 minimized>: moves a window as Windows does when a monitor goes
