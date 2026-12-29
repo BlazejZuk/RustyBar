@@ -9,9 +9,10 @@ function app($name, $x, $y, $rest = 'aware') { Start-Process $own @($name, "$($x
 function at($x, $y) { "@$([int]($x * $k)),$([int]($y * $k))" }
 function on($x, $y) { & $p click ([int]($x * $k)) ([int]($y * $k)); Start-Sleep -Milliseconds 300 }
 function play { (& $p play @args) -join ' | ' }
-function order { on 200 300; on 850 300; on 2120 300; on 2770 300 } # Four was used last, then Three, Two, One
+# GitHub's Windows 11 is not set up yet, and what does that comes to the front now and then
+function alone { Get-Process WWAHost, wsl, UserOOBEBroker, CloudExperienceHost* -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "ending $($_.Name)"; Stop-Process $_ -Force }; & $p hide CASCADIA_HOSTING_WINDOW_CLASS ConsoleWindowClass '#32770' Shell_OOBEProxy UserOOBEWindowClass }
+function order { alone; on 200 300; on 850 300; on 2120 300; on 2770 300 } # Four was used last, then Three, Two, One
 $left = at 300 700; $right = at 2220 700
-& $p hide CASCADIA_HOSTING_WINDOW_CLASS ConsoleWindowClass '#32770' Shell_OOBEProxy UserOOBEWindowClass
 if (!$Bar) {
     app One 50 100; app Two 700 100; app Three 1970 100; app Four 2620 100; order; & $p list
     '--- held on the left monitor'; & $p play $left '+a' 9 .900 '?' '-a' .500 '?'
@@ -45,9 +46,9 @@ check 'the right Alt key does the same' (play $left '+g' 9 .600 '%' '-g' .400 '%
 on 850 300; & $p min Two; Start-Sleep 1
 check 'a minimized window stays in its place in the list and comes back' (play $left '+a' 9 .600 '%' 27 '-a' .300) 'left: One *Two Three Four'
 check 'and comes back' (play $left '+a' 9 .600 '-a' .700 '%') 'Two'
-& $p put Three ([int](1970 * $k)) ([int](100 * $k)) 3; Start-Sleep 1; on 2120 300; & $p min Three; Start-Sleep 1; on 200 300
-check 'a minimized window that was maximized comes back maximized' (play $right '+a' 9 .600 '-a' .800 '%') 'Three max'
-& $p put Three ([int](1970 * $k)) ([int](100 * $k)) 1; Start-Sleep 1
+app Big 1970 100 max; & $p min Big; Start-Sleep 1
+check 'a minimized window that was maximized comes back maximized' (play $right '+a' 9 .600 '-a' .800 '%') 'Big max'
+Get-Process testapp | Where-Object MainWindowTitle -eq Big | Stop-Process -Force; Start-Sleep 1
 # the keys and the mouse, while it stays open
 order; check 'with Ctrl it stays; the arrow keys and Enter choose' (play $right '+c' '+a' 9 '-a' '-c' .600 '%' 39 .100 '%' 13 .400 '%') 'right: Four *Three Two One | right: Four Three *Two One | Two'
 order; $m = & $p play $right '+c' '+a' 9 '-a' '-c' .600 '%'; picture right 1920

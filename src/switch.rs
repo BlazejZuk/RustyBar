@@ -64,7 +64,7 @@ static g_open: G<bool> = G::new(false);  // since the first Tab; the window itse
 static g_since: G<u64> = G::new(0);
 static g_wnd: G<HWND> = G::new(NONE);    // null: not shown
 static g_from: G<HWND> = G::new(NONE);   // was in front
-static g_to: G<HWND> = G::new(NONE);     // where it goes: ours stays for a moment, but nobody sees it
+static g_to: G<HWND> = G::new(NONE);     // where it goes, or ours itself for wherever a click leads: ours stays for a moment, but nobody sees it
 static g_until: G<u64> = G::new(0);      // how long that one may take to come to the front
 static g_there: G<u64> = G::new(0);      // when it did
 static g_used: G<Vec<HWND>> = G::new(Vec::new()); // the windows that were in front, the last one first
@@ -114,7 +114,7 @@ fn windowsNow() -> Vec<HWND> {
     all.into_iter().map(|w| w.1).collect()
 }
 fn begin(back: bool, stays: bool) {
-    let from = if front() == g_wnd.v() && !g_to.v().0.is_null() { g_to.v() } else { front() };
+    let from = match g_to.v() { _ if front() != g_wnd.v() => front(), to if to == g_wnd.v() || to.0.is_null() => g_from.v(), to => to };
     if g_open.v() { finish(); }
     previewClose();
     g_from.set(from);
@@ -490,10 +490,10 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             if msg == WM_MBUTTONUP || g_hotX.v() { askToClose(&[c.window]); } else { goTo(c.window); }
             return LRESULT(0);
         }
-        WM_CLICKED => { // elsewhere: that is where the person wants to be
+        WM_CLICKED => { // elsewhere: that is where the person wants to be, but Windows does not know it yet
             let mut r = RECT::default();
             let _ = GetWindowRect(h, &mut r);
-            if !ptIn(&r, pt(wp.0 as i32, lp.0 as i32)) && g_to.v().0.is_null() { finish(); }
+            if !ptIn(&r, pt(wp.0 as i32, lp.0 as i32)) && g_to.v().0.is_null() { g_on.store(false, SeqCst); leave(h); }
             return LRESULT(0);
         }
         _ => {}
