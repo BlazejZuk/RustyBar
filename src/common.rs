@@ -13,12 +13,12 @@ pub use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub use crate::{access::*, apps::*, ask::*, bar::*, boxes::*, calendar::*, canvas::*, clicks::*, config::*, copies::*, custom::*, design::*, designer::*, door::*, drop::*, effects::*, ending::*, files::*, follow::*, frames::*,
     jumplist::*, lang::*, launch::*, app::*, media::*, mixer::*, motion::*, notes::*, notify::*, oldname::*, own::*, panel::*, peek::*, pictures::*, places::*, popup::*, preview::*, render::*, rules::*,
-    shell::*, show::*, small::*, sound::*, status::*, tray::*, util::*, which::*};
+    shell::*, show::*, small::*, sound::*, status::*, switch::*, tray::*, util::*, which::*};
 pub use crate::design_h::*;
 
 pub const APP_NAME: &str = "RustyBar";
 pub const APP_TITLE: &str = "RustyBar"; // shown to people; APP_NAME is for files and the registry
-pub const APP_VERSION: &str = "0.29";
+pub const APP_VERSION: &str = "0.30";
 
 /// std::shared_ptr<Gdiplus::Bitmap>
 pub type BitmapPtr = Option<Arc<Bitmap>>;
@@ -83,6 +83,9 @@ pub struct AppRule {
     pub strict: bool,     // also when it is opened from the bar of another monitor
 }
 
+// ---- switch.rs
+pub const WM_SWITCH: u32 = WM_APP + 11;
+
 // ---- ask.rs
 pub const WM_ASKED: u32 = WM_APP + 10;
 
@@ -99,6 +102,7 @@ pub struct JumpItem { pub kind: JumpKind, pub title: WString, pub run: App, pub 
 pub const HOTKEY_EXIT: i32 = 1;
 pub const HOTKEY_WIN: i32 = 2;
 pub const HOTKEY_WIN_SHIFT: i32 = 3;
+pub const HOTKEY_TAB: i32 = 4; // and the next three, for Alt + Tab with Shift, Ctrl or both
 pub const HOTKEY_OWN: i32 = 10; // own: and the next ones, for Ctrl + Alt + Shift + 1, 2, 3
 
 // ---- tray.cpp

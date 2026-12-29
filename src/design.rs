@@ -27,7 +27,7 @@ macro_rules! COL { ($m:ident, $page:expr, $label:expr, $when:expr) => { Field { 
 macro_rules! TXT { ($type:ident, $m:ident, $page:expr, $label:expr, $when:expr) => { Field { type_: FieldType::$type, key: stringify!($m), num: None, str: Some(txt!($m)), lo: 0, hi: 0, page: $page, label: $label, choices: "", when: $when } } }
 
 const kEmpty: &str = "Nothing|Shows the desktop|Opens Task Manager|Opens the designer|Opens the settings|Opens Start|Locks the PC|Turns the screens off|Mutes the sound|Moves all windows to the next monitor|Minimizes the windows of its monitor|Moves the window in use to the next monitor";
-pub fn forAll(f: &Field) -> bool { f.num == Some(num!(startOn)) || f.num == Some(num!(key1)) || f.num == Some(num!(key2)) || f.num == Some(num!(key3)) || f.page == "Night" }
+pub fn forAll(f: &Field) -> bool { f.num == Some(num!(startOn)) || f.num == Some(num!(tabOn)) || f.num == Some(num!(key1)) || f.num == Some(num!(key2)) || f.num == Some(num!(key3)) || f.page == "Night" }
 static kFields: &[Field] = &[
     TXT!(Parts, left, "Layout", "Left", None),
     TXT!(Parts, centre, "Layout", "Centre", None),
@@ -220,6 +220,8 @@ static kFields: &[Field] = &[
     ONE!(volumeStep, 3, "Mouse and clicks", "Volume per step of the wheel", "2%|4%|10%", None),
     YES!(desktopOne, "Mouse and clicks", "Show desktop clears only its own monitor", None),
     ONE!(startOn, 3, "Mouse and clicks", "The Windows key opens Start", "Where the window in use is|Where the mouse is|On the main monitor", None),
+    ONE!(tabOn, 3, "Mouse and clicks", "Alt + Tab opens", "Where the mouse is|Where the window in use is|On the main monitor, by Windows", None),
+    YES!(tabOne, "Mouse and clicks", "Alt + Tab shows only the windows of its monitor", Some(|d| d.tabOn != 2)),
     YES!(bring, "Mouse and clicks", "Open files on the monitor you open them from", None),
     YES!(comeback, "Mouse and clicks", "Windows return with this monitor", None),
 

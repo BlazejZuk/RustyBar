@@ -458,7 +458,7 @@ pub fn card(r: &RECT, t: impl Ws, about: impl Ws, icon: BitmapPtr) -> RECT { // 
 fn worksNow(f: &Field) -> bool { f.when.map_or(true, |when| when(&g_d.get())) } // !f.when || f.when(g_d)
 // With one monitor some settings have nothing to do. They stay visible in grey and keep what was chosen, for when another one is connected.
 pub fn alone() -> bool { g_monitors.get().len() < 2 }
-fn needsTwo(f: &Field) -> bool { [num!(allMonitors), num!(desktopOne), num!(startOn), num!(bring), num!(comeback), num!(none)].iter().any(|n| is(f, *n)) }
+fn needsTwo(f: &Field) -> bool { [num!(allMonitors), num!(desktopOne), num!(startOn), num!(tabOn), num!(tabOne), num!(bring), num!(comeback), num!(none)].iter().any(|n| is(f, *n)) }
 static g_resting: G<Option<(POINT, bool)>> = G::new(None); // the mouse, while it is kept away from what rests
 /// Only the "?" is not at rest: it gets the mouse for a moment. False when nothing rests, and then there is nothing to give back.
 pub(super) fn realMouse(on: bool) -> bool {

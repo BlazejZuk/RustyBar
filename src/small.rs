@@ -50,7 +50,8 @@ fn to(s: &Small, i: usize) {
     (s.go)(i as i32);
     accessMoved((s.wnd)(), i as i32);
 }
-fn toward(all: &[Told], i: usize, key: VIRTUAL_KEY) -> Option<usize> {
+/// The part that an arrow key leads to
+pub fn toward(all: &[Told], i: usize, key: VIRTUAL_KEY) -> Option<usize> {
     let r = all[i].rc;
     let mid = |r: &RECT| ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
     let (x, y) = mid(&r);

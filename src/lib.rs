@@ -54,6 +54,7 @@ pub mod show;
 pub mod small;
 pub mod sound;
 pub mod status;
+pub mod switch;
 pub mod tray;
 pub mod util;
 pub mod which;

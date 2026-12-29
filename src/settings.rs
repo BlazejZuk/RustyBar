@@ -506,7 +506,8 @@ pub fn behaviourPage(r: &RECT, y: i32) -> i32 {
     let top = y;
     y += heading(r, y, "Clicks and the mouse wheel", "");
     y += fieldList(r, y, &fieldsOfNums(&[num!(click), num!(groupClick), num!(middle), num!(wheel), num!(twice), num!(emptyMiddle), num!(volumeStep), num!(desktopOne), num!(lock)]), 0);
-    if g_target.get().empty() { y += heading(r, y, "Keys", ""); y += fieldList(r, y, &fieldsOfNums(&[num!(startOn), num!(key1), num!(key2), num!(key3)]), 0); }
+    if g_target.get().empty() { y += heading(r, y, "Keys", ""); y += fieldList(r, y, &fieldsOfNums(&[num!(startOn), num!(tabOn), num!(tabOne), num!(key1), num!(key2), num!(key3)]), 0); }
+    else { y += heading(r, y, "Keys", ""); y += fieldList(r, y, &fieldsOfNums(&[num!(tabOne)]), 0); }
     if g_target.get().empty() { y += nightRows(r, y); }
     y += heading(r, y, "Previews and names", "");
     y += fieldList(r, y, &fieldsOfNums(&[num!(preview), num!(previewSize), num!(previewDelay), num!(fullSize), num!(tips)]), 0);
@@ -595,7 +596,7 @@ pub fn generalPage(r: &RECT, y: i32) -> i32 {
 
     y += heading(r, y, "Keys", "");
     let keys = [("Windows key", "Start, on the monitor of the window in use"), ("Windows key + 1 to 9", "The first nine apps on that bar; with Shift a new window"),
-                ("Windows key + T", "The apps on the bar: arrow keys, Enter, Shift + F10 for the menu, Esc to leave"), ("Windows key + B", "The same from the icons at the end of the bar"), ("F6", "From there to the bar of the next monitor"),
+                ("Windows key + T", "The apps on the bar: arrow keys, Enter, Shift + F10 for the menu, Esc to leave"), ("Windows key + B", "The same from the icons at the end of the bar"), ("Alt + Tab", "The open windows, on the monitor with the mouse; with Ctrl they stay open"), ("F6", "From there to the bar of the next monitor"),
                 ("Ctrl + Alt + Shift + Q", "Ends RustyBar and brings the Windows taskbar back"), ("Ctrl + Alt + Shift + 1 to 3", "What you choose on the page Behaviour"), ("Tab, arrow keys, Enter", "Everything in this window; Ctrl + Tab for the next section"), ("Ctrl + F", "Finds a setting in this window"), ("F1", "Explains the setting that you point at or have reached with Tab"), ("Ctrl + Z, Ctrl + Y", "Undo and redo in this window")];
     for (key, about) in keys {
         let q = rect(r.left, y, r.right - r.left, px(36));

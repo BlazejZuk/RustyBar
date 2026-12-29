@@ -4,7 +4,7 @@ use crate::common::*;
 
 /// What moves in the picture. The scenes are drawn in src/designer/demo.rs, one variant for each choice of the setting.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Story { DesktopOne, AllMonitors, StartOn, Comeback, Bring, AutoHide, HideWhen, Reserve, Solid, Faint, Group, GroupClick, Middle, Wheel, Preview, FullSize, RuleSize }
+pub enum Story { DesktopOne, AllMonitors, StartOn, TabOn, TabOne, Comeback, Bring, AutoHide, HideWhen, Reserve, Solid, Faint, Group, GroupClick, Middle, Wheel, Preview, FullSize, RuleSize }
 /// What the example bars do meanwhile
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Acting { Rest, Point, Flash, Start, Arrive }
@@ -252,6 +252,10 @@ static kAll: &[Explained] = &[
         "A second click brings the same windows back. Switched off, the button clears all monitors at once, as Windows does.", Play(Story::DesktopOne)),
     more("startOn", "On which monitor Start opens when you press the Windows key.",
         "This is only about the key. A click on a Start button always opens Start on the monitor of that button. The setting counts for the whole PC.", Play(Story::StartOn)),
+    more("tabOn", "On which monitor the windows to choose from appear when you press Alt + Tab.",
+        "Windows always shows them on the main monitor. With several monitors RustyBar shows them itself, with the same keys: Tab goes on and Shift + Tab back, the arrow keys work too, Delete closes a window and Esc ends it. While a program with administrator rights is in front, those of Windows appear. The setting counts for the whole PC.", Play(Story::TabOn)),
+    more("tabOne", "Alt + Tab lists only the windows on the monitor where it opens.",
+        "If you were working on another monitor, it begins with the window that you used last on this one. Switched off, it lists the windows of all monitors, as Windows does. It can also be on for a single monitor: choose that one on the page Monitors first.", Play(Story::TabOne)),
     more("bring", "When you open a file from a folder or the desktop and its app is already open on another monitor, that window comes to you.",
         "An example: your browser is open on the left monitor and you open a PDF from a folder on the right one. Windows would show it on the left. With this setting the browser comes to the right monitor. If it has a window there already, no window moves: the PDF opens in that one.", Play(Story::Bring)),
     more("comeback", "When this monitor was off and is there again, its windows go back to their old places.",
