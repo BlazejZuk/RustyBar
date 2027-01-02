@@ -525,6 +525,7 @@ unsafe extern "system" fn barProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             barsHoverTick();
             return DONE;
         }
+        WM_XBUTTONDOWN => frontBack(),
         WM_RBUTTONDOWN | WM_MBUTTONDOWN => { frontBack(); iconMouse(&bar, p, msg); return DONE; }
         WM_LBUTTONDOWN => {
             let (down, window, several, near_, twice) = {

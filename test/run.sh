@@ -71,7 +71,7 @@ p post Filler 16 0 0 >/dev/null; sleep .5; check "also when another window was i
 # tray icons: start two programs, one before and one after the bar knew about it
 icon() { p list | grep -a "TestApp|Heard" | cut -d'|' -f2; }
 (w 'C:\t\left.exe' Trayed 100 100 tray keeps &); sleep 2
-p click 2376 776; sleep 1; check "pop-up opens" "$(p list | grep -ac RustyBar.Tray)" 1
+p click $(middle $(place Bar 1 "Show hidden tray icons")); sleep 1; check "pop-up opens" "$(p list | grep -ac RustyBar.Tray)" 1
 shot $PFX/t_tray.png
 read x y < <(p list | grep -a RustyBar.Tray | cut -d'|' -f3 | awk -F, '{print $1+28, $2+28}')
 p move $x $y; sleep .6; shot $PFX/t_tip.png
@@ -82,10 +82,10 @@ p click 1700 300; sleep .7; check "clicking elsewhere closes the pop-up" "$(p li
 w reg add 'HKCU\Control Panel\NotifyIconSettings\1' /v ExecutablePath /d 'C:\t\left.exe' /f >/dev/null
 w reg add 'HKCU\Control Panel\NotifyIconSettings\1' /v IsPromoted /t REG_DWORD /d 1 /f >/dev/null
 sleep 4; shot $PFX/t_tray2.png
-p click 1094 776; sleep .7; check "an icon kept visible is on bar 1" "$(icon)" "Heard L S R C L S"
-p click 2376 776; sleep .7; check "and on bar 2" "$(icon)" "Heard L S R C L S L S"
+p click $(middle $(place Bar 0 "Tray tip")); sleep .7; check "an icon kept visible is on bar 1" "$(icon)" "Heard L S R C L S"
+p click $(middle $(place Bar 1 "Tray tip")); sleep .7; check "and on bar 2" "$(icon)" "Heard L S R C L S L S"
 p post TestApp 16 0 0 >/dev/null; sleep .7; check "its window hides" "$(icon | grep -c .)" 0
-p click 2376 776; sleep 1; check "and comes to the bar whose icon was clicked" "$(p list | grep -a 'TestApp|Heard' | sed 's/.*mon@//' | tr -d '\r')" 1280
+p click $(middle $(place Bar 1 "Tray tip")); sleep 1; check "and comes to the bar whose icon was clicked" "$(p list | grep -a 'TestApp|Heard' | sed 's/.*mon@//' | tr -d '\r')" 1280
 w reg delete 'HKCU\Control Panel\NotifyIconSettings\1' /f >/dev/null
 closeall
 [ -n "$WINBAR" ] && { w taskkill /f /fi "WINDOWTITLE eq none" >/dev/null; for q in $(pgrep -f 'RustyBar.exe --quiet'); do grep -qa "WINEPREFIX=$PFX" /proc/$q/environ && kill -9 $q; done; sleep 2.5

@@ -1184,7 +1184,7 @@ static g_tries: G<i32> = G::new(0);
 
 pub fn launchBusy() -> bool { !g_launches.get().is_empty() || !g_holds.get().is_empty() || !g_want.v().0.is_null() || !g_waking.v().0.0.is_null() }
 
-pub fn isInFront(h: HWND) -> bool {
+fn isInFront(h: HWND) -> bool {
     unsafe {
         let fg = GetForegroundWindow();
         !fg.0.is_null() && (fg == h || GetAncestor(fg, GA_ROOTOWNER) == h)

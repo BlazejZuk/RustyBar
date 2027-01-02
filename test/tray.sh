@@ -7,9 +7,6 @@ front() { p list | tr -d '\r' | grep -a ' fg' | cut -d'|' -f2; }
 ours() { p list | grep -ac "RustyBar.$1"; }
 there() { p list | grep -ac '|Panel|'; }
 panel() { app 'C:\t\jumpy.exe' Panel 700 100 w=300 h=300 cls=Windows.UI.Core.CoreWindow passes; }   # stands in for Windows' notifications
-nth() { [ $1 = Bar ] && p access RustyBar.Bar 0 | grep -aq right && echo $((1-$2)) || echo $2; }   # of the left bar (0) or the right one (1): their order changes when one comes to the front
-place() { p access RustyBar.$1 $(nth $1 $2) | tr -d '\r' | grep -a "|$3|" | head -1 | sed 's/.*|//' | awk -F, '{print $1","$2","$1+$3","$2+$4}'; }   # of a button, as left,top,right,bottom
-middle() { echo "$1" | awk -F, '{print int(($1+$3)/2), int(($2+$4)/2)}'; }
 quit; rm -f "$CFG"/{design,log}.txt; { echo labels=0; echo seen=1; for n in 0 1; do monitor $n; done; } > "$CFG/settings.txt"
 closeall; (w RustyBar.exe --quiet >/dev/null &); sleep 3
 l=0; r=1; arrowL=$(place Bar $l 'Show hidden tray icons'); arrowR=$(place Bar $r 'Show hidden tray icons')

@@ -7,6 +7,9 @@ w wineboot -k; pass=0; fail=0; p list >/dev/null; sleep 1.5   # Wine remembers t
 check() { if [ "$2" = "$3" ]; then echo "ok    $1"; pass=$((pass+1)); else echo "FAIL  $1: got '$2', expected '$3'"; fail=$((fail+1)); fi; }
 on() { p list | grep -a "TestApp|$1|" | sed 's/.*mon@//' | tr -d '\r' | tr '\n' ' ' | sed 's/ $//'; }
 st() { p list | grep -a "TestApp|$1|" | cut -d'|' -f4 | tr -d '\r'; }
+nth() { [ $1 = Bar ] && p access RustyBar.Bar 0 | grep -aq right && echo $((1-$2)) || echo $2; }   # of the left bar (0) or the right one (1): their order changes when one comes to the front
+place() { p access RustyBar.$1 $(nth $1 $2) | tr -d '\r' | grep -a "|$3|" | head -1 | sed 's/.*|//' | awk -F, '{print $1","$2","$1+$3","$2+$4}'; }   # of a button, as left,top,right,bottom
+middle() { echo "$1" | awk -F, '{print int(($1+$3)/2), int(($2+$4)/2)}'; }
 bars() { p list | grep -ac 'RustyBar.Bar'; }
 # Until all are gone: with several copies running, one kill can miss some.
 closeall() { for i in 1 2 3 4; do for e in left jumpy solo; do w taskkill /f /im $e.exe >/dev/null; done; sleep .5; p list | grep -aq 'TestApp|' || break; done; sleep .5; }
