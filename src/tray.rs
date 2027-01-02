@@ -69,6 +69,19 @@ fn sameIcon(t: (HWND, u32, &GUID), h: HWND, id: u32, g: &GUID) -> bool { (!h.0.i
 fn isIt(t: &TrayIcon, h: HWND, id: u32, g: &GUID) -> bool { sameIcon((t.hwnd, t.id, &t.guid), h, id, g) }
 pub fn findTray(h: HWND, id: u32) -> Option<Rc<TrayIcon>> { g_trayIcons.find(|t| isIt(t, h, id, &GUID_NULL)) }
 pub fn trayPlaced(h: HWND, id: u32, screen: RECT) { if let Some(k) = known().iter_mut().find(|k| k.0.is(h, id, &GUID_NULL)) { k.0.screen = screen; } }
+// An icon that stays on the bars is on each of them, but its program can hear of one place only: that on the bar where the mouse met it last, before that on the main one.
+static g_met: G<(HWND, u32, HMONITOR)> = G::new((HWND(null_mut()), 0, HMONITOR(null_mut())));
+/// The mouse is on that icon of that monitor's bar
+pub fn trayMet(h: HWND, id: u32, mon: HMONITOR, screen: RECT) { if g_met.v() != (h, id, mon) { g_met.set((h, id, mon)); trayPlaced(h, id, screen); } }
+/// The bar of that monitor has it there
+pub fn trayOnBar(h: HWND, id: u32, mon: HMONITOR, main: bool, screen: RECT) {
+    let met = g_met.v();
+    let other = (met.0, met.1) == (h, id) && unsafe { GetMonitorInfoW(met.2, &mut MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() }) }.as_bool();
+    if if other { met.2 == mon } else { main } { trayPlaced(h, id, screen); }
+}
+static s_arrow: Mutex<RECT> = Mutex::new(rc(0, 0, 0, 0));
+/// Where the main bar has the button for the others. Before one of those was seen it stands for all of them, as in Windows
+pub fn trayArrow(screen: RECT) { *s_arrow.lock().unwrap_or_else(|e| e.into_inner()) = screen; }
 
 // ---- what the thread of the host knows, and what it tells the bars ---------
 /// An icon as the host needs it to answer its program at once. The bars have the rest, in g_trayIcons.
@@ -286,6 +299,10 @@ fn samePicture(a: &BitmapPtr, b: &BitmapPtr) -> bool {
     same
 }
 
+/// What Windows asks for a program that wants to know where its icon is: first (2) its size, then (1) its corner, counted from the corner of the window that
+/// answers. That is ours, and it lies at 0,0. The lower right corner in place of the size put menus into the corner of the last monitor.
+pub fn iconPlace(what: u32, r: &RECT) -> i32 { if what == 1 { MAKELONG(r.left as u32, r.top as u32) } else { MAKELONG((r.right - r.left) as u32, (r.bottom - r.top) as u32) } }
+
 unsafe extern "system" fn hostProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT { // on the thread of the host
     if msg == WM_COPYDATA && lp.0 != 0 {
         let c = &*(lp.0 as *const COPYDATASTRUCT);
@@ -310,10 +327,9 @@ unsafe extern "system" fn hostProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         if kind == 3 && !data.is_null() && size >= size_of::<IconRectMsg>() && (data as *const u32).read_unaligned() == kMagic {
             let q = (data as *const IconRectMsg).read_unaligned(); // "where is my icon?"
             let at = known().iter().find(|k| k.0.is(handle32(q.hWnd), q.uID, &q.guidItem)).map(|k| k.0.screen);
-            if let Some(s) = at {
-                if !isEmpty(&s) {
-                    return LRESULT(if q.message == 1 { MAKELONG(s.left as u32, s.top as u32) } else { MAKELONG(s.right as u32, s.bottom as u32) } as isize);
-                }
+            if let Some(mut s) = at {
+                if isEmpty(&s) { s = *s_arrow.lock().unwrap_or_else(|e| e.into_inner()); }
+                if !isEmpty(&s) { return LRESULT(iconPlace(q.message, &s) as isize); }
             }
         }
     }

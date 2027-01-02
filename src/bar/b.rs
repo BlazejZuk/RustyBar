@@ -242,8 +242,9 @@ pub fn barsTipTick() {
 
 // Mouse on a tray icon belongs to the program that owns the icon.
 fn iconMouse(bar: &BarRef, p: POINT, msg: u32) -> bool {
-    let icon = { let b = bar.get(); itemAt(&b, p).filter(|&n| !b.dragging && b.items[n].kind == Kind::Icon).map(|n| (b.items[n].hwnd, b.items[n].id)) };
-    let Some((h, id)) = icon else { return false };
+    let icon = { let b = bar.get(); itemAt(&b, p).filter(|&n| !b.dragging && b.items[n].kind == Kind::Icon).map(|n| (b.items[n].hwnd, b.items[n].id, b.mon, buttonOnScreen(&b, n))) };
+    let Some((h, id, mon, screen)) = icon else { return false };
+    trayMet(h, id, mon, screen);
     trayMouse(h, id, msg);
     true
 }
@@ -259,6 +260,24 @@ pub fn barsHover() -> Hover {
     v
 }
 
+/// What is only there until something else is used goes when a click brings the bar to the front, as on Windows' taskbar. That happens before we hear of the
+/// click, and otherwise the style of the bar forbids it: so it loses that style beforehand. Not over a button for something of Windows', which the click closes itself.
+fn takesFront(bar: &BarRef) {
+    unsafe {
+        if GetForegroundWindow().0.is_null() { return; } // the click is just bringing the bar there
+        let mut at = POINT::default();
+        let _ = GetCursorPos(&mut at);
+        let takes = passingInFront() && { let b = bar.get(); let n = itemAt(&b, onBar(&b, at)); n.is_none_or(|n| !byWindows(&b, b.items[n].kind)) };
+        let h = bar.wnd();
+        let style = GetWindowLongPtrW(h, GWL_EXSTYLE);
+        let now = if takes { style & !(WS_EX_NOACTIVATE.0 as isize) } else { style | WS_EX_NOACTIVATE.0 as isize };
+        if now != style { SetWindowLongPtrW(h, GWL_EXSTYLE, now); }
+    }
+}
+/// Another window is in front, maybe under a mouse that rests on a bar
+pub fn barsFront() { for b in bars() { takesFront(&b); } }
+/// After a click that brought a bar to the front the window from before gets it back
+fn frontBack() { unsafe { if barOf(GetForegroundWindow()).is_some() && !barsHaveKeys() { let _ = SetForegroundWindow(windowBefore()); } } }
 fn cancelDrag(bar: &BarRef) {
     { let b = &mut *bar.get(); b.carriedOver = -1; b.down = -1; b.dragging = false; repaint(b); }
     dropTarget(None);
@@ -449,7 +468,8 @@ unsafe extern "system" fn barProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
     }
     let isAppButton = |k: Kind| k == Kind::Window || k == Kind::Pin;
     match msg {
-        WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+        WM_NCHITTEST => takesFront(&bar), // the mouse moves here
+        WM_MOUSEACTIVATE => return LRESULT(if GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & WS_EX_NOACTIVATE.0 == 0 { MA_ACTIVATE } else { MA_NOACTIVATE } as isize),
         WM_ACTIVATE => { let r = DefWindowProcW(h, msg, wp, lp); keysActive(h, wp.0 & 0xFFFF != WA_INACTIVE as usize, HWND(lp.0 as *mut c_void)); return r; }
         WM_KEYDOWN => if keysDown(&bar, VIRTUAL_KEY(wp.0 as u16)) { return DONE; },
         WM_CONTEXTMENU => { if lp.0 as i32 == -1 { keysMenu(&bar); } return DONE; }
@@ -505,14 +525,16 @@ unsafe extern "system" fn barProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             barsHoverTick();
             return DONE;
         }
-        WM_RBUTTONDOWN | WM_MBUTTONDOWN => { iconMouse(&bar, p, msg); return DONE; }
+        WM_XBUTTONDOWN => frontBack(),
+        WM_RBUTTONDOWN | WM_MBUTTONDOWN => { frontBack(); iconMouse(&bar, p, msg); return DONE; }
         WM_LBUTTONDOWN => {
-            let (down, several, near_, twice) = {
+            let (down, window, several, near_, twice) = {
                 let b = &mut *bar.get();
                 let n = hitItem(b, p);
                 b.down = if iconNo(b, n).is_some() { -1 } else { n };
-                (n, n >= 0 && b.items[n as usize].all.len() >= 2, b.px(4), b.d.twice)
+                (n, n >= 0 && b.items[n as usize].kind == Kind::Window, n >= 0 && b.items[n as usize].all.len() >= 2, b.px(4), b.d.twice)
             };
+            if !window { frontBack(); } // with a window it waits for the end of the click: that window may come to the front, and only from the bar
             if !several { previewBlock(); } // several windows: the preview is the answer
             if iconMouse(&bar, p, msg) { return DONE; }
             if down < 0 { // empty space
@@ -563,6 +585,7 @@ unsafe extern "system" fn barProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             if drag { dropItem(&bar, it, s); }
             else if same { clickItem(&bar, &it); }
             else if it.kind == Kind::Desktop { logf!("show desktop: the mouse went away before it was let go"); }
+            frontBack();
             refreshWindows();
             barsRepaint();
             return DONE;
@@ -572,6 +595,7 @@ unsafe extern "system" fn barProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             if let Some(kind) = down.filter(|_| HWND(lp.0 as *mut c_void) != h) {
                 if kind == Kind::Desktop { logf!("show desktop: something else took the mouse during the click"); }
                 cancelDrag(&bar);
+                frontBack();
             }
             return DONE;
         }

@@ -4,7 +4,7 @@ on:
   workflow_dispatch: # by hand: Actions > Lab > Run workflow
     inputs:
       only:
-        description: "Only one part: windows (what opens where, icons) or tabs (Alt + Tab)"
+        description: "Only one part: windows (what opens where, icons), tabs (Alt + Tab) or trays (icons beside the clock)"
         default: ""
 permissions:
   contents: read
@@ -21,7 +21,7 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install --no-self-update
-      - run: cargo build --release --bin RustyBar --example flash --example testapp --example probe --example faces
+      - run: cargo build --release --bin RustyBar --example flash --example testapp --example probe --example faces --example trays
       - shell: bash
         run: |
           cargo test --release --test quick --no-run
@@ -36,6 +36,7 @@ jobs:
             target/release/examples/quick.exe
             target/release/examples/testapp.exe
             target/release/examples/probe.exe
+            target/release/examples/trays.exe
           retention-days: 1
   tabs:
     needs: build
@@ -63,6 +64,32 @@ jobs:
         run: |
           foreach ($x in 'wsl', 'copilotapp') { New-Item "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\$x.exe" -Force | New-ItemProperty -Name Debugger -Value systray.exe | Out-Null }
           ./test/windows/tabs.ps1 -Print -Bar ./lab/RustyBar.exe -Tools ./lab/examples ${{ matrix.screens }}
+  trays:
+    needs: build
+    if: inputs.only == '' || inputs.only == 'trays'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-11-arm]
+        screens: ["", "-W 3840 -H 2160 -Scales 150,175"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with: { name: lab, path: lab }
+      - name: Two monitors
+        shell: powershell
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: ./test/windows/second.ps1 ${{ matrix.screens }}
+      - name: Icons beside the clock
+        shell: powershell
+        run: |
+          foreach ($x in 'wsl', 'copilotapp') { New-Item "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\$x.exe" -Force | New-ItemProperty -Name Debugger -Value systray.exe | Out-Null }
+          ./test/windows/trays.ps1 -Tools ./lab/examples ${{ matrix.screens }}
+          ./test/windows/trays.ps1 -Bar ./lab/RustyBar.exe -Tools ./lab/examples ${{ matrix.screens }}
   try:
     needs: build
     if: inputs.only == '' || inputs.only == 'windows'

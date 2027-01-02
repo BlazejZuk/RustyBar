@@ -534,6 +534,30 @@ pub fn onWinKey() {
     openStart(mon);
 }
 
+// ---- what closes as soon as something else is used ------------------------------
+// Windows' notifications, quick settings, widgets, Start and search, and the small windows that programs open beside the clock, close when another window comes
+// to the front. Windows' own taskbar comes there with every click, our bars do only while such a window is there. Only the click itself can do that: while one
+// of Windows' panels is open, a program that asks for the front, for itself or for another window, does not get it.
+fn isWindowsPanel(h: HWND) -> bool { let c = className(h); ["Windows.UI.Core.CoreWindow", "ControlCenterWindow", "WindowsDashboard"].iter().any(|o| c == *o) }
+/// Whether what is in front is no window of an app, nor a question of one
+pub fn passingInFront() -> bool {
+    let h = unsafe { GetForegroundWindow() };
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)); }
+    if h.0.is_null() || pid == unsafe { GetCurrentProcessId() } || findWin(h).is_some() || findWin(unsafe { GetAncestor(h, GA_ROOTOWNER) }).is_some() { return false; }
+    if isWindowsPanel(h) { return true; }
+    let c = className(h);
+    !["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"].iter().any(|o| c == *o) && !isAppWindow(h, false) && !isAppWindow(h, true) && !covers(h)
+}
+/// The window used last of those that can be seen, or the desktop
+pub fn windowBefore() -> HWND {
+    let order = inOrder();
+    let at = |h: HWND| std::cmp::Reverse(order.iter().position(|&o| o == h));
+    g_windows.all().iter().filter(|w| !unsafe { IsIconic(w.hwnd) }.as_bool()).max_by_key(|w| (w.used, at(w.hwnd))).map_or_else(|| unsafe { GetShellWindow() }, |w| w.hwnd)
+}
+/// One of Windows' panels has come to the front, by a key for example: ours go
+pub fn passingCame(h: HWND) { if isWindowsPanel(h) && unsafe { GetForegroundWindow() } == h { trayPopupClose(); panelClose(); } }
+
 // ---- quick settings ------------------------------------------------------------
 // Windows opens them on the main monitor when they are not opened from its own taskbar, so
 // they are carried over. Only between monitors with the same scaling: otherwise the panel cuts
