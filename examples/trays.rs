@@ -4,6 +4,8 @@
 // trays spy LOG MS      stands in for the taskbar for that long, writes down what programs ask it and what Explorer answers
 // trays panels          Windows' own panels: class|program|rect|can be seen or not, and whether one is in front
 // trays front           what is in front
+// trays pad MODE Y LOG  a window for clicks that stays in the back, as our bars are, at 300,Y. Written down with every click: what is in front before and after it, and once the
+//                       test app was asked to the front. MODE: 0 like that, 1 it says that a click may bring it to the front, 2 and loses the style that forbids that
 // trays bar             where programs find the taskbar when they ask Windows, and when they look for its window
 #![allow(non_snake_case, non_upper_case_globals)]
 use rb::common::*;
@@ -26,6 +28,7 @@ fn note(t: String) {
     if g_log.get().empty() { return; }
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(g_log.get().text()) { let _ = f.write_all((t + "\r\n").as_bytes()); }
 }
+fn titleOf(h: HWND) -> String { let mut t = [0u16; 99]; unsafe { GetWindowTextW(h, &mut t); } WString::upTo0(&t).text() }
 fn said(r: &RECT) -> String { format!("{},{},{},{}", r.left, r.top, r.right, r.bottom) }
 fn place(h: HWND) -> String {
     let id = NOTIFYICONIDENTIFIER { cbSize: size_of::<NOTIFYICONIDENTIFIER>() as u32, hWnd: h, uID: 7, ..Default::default() };
@@ -34,7 +37,7 @@ fn place(h: HWND) -> String {
 fn add(h: HWND, what: NOTIFY_ICON_MESSAGE) -> bool {
     unsafe {
         let mut n = NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: h, uID: 7, uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP, uCallbackMessage: ICON, hIcon: LoadIconW(None, IDI_WARNING).unwrap_or_default(), ..Default::default() };
-        for (a, b) in n.szTip.iter_mut().zip("Test icon".encode_utf16()) { *a = b; }
+        for (a, b) in n.szTip.iter_mut().zip(format!("Icon of {}", titleOf(h)).encode_utf16()) { *a = b; }
         let ok = Shell_NotifyIconW(what, &n).as_bool();
         n.Anonymous.uVersion = g_version.v();
         if g_version.v() != 0 { let v = Shell_NotifyIconW(NIM_SETVERSION, &n).as_bool(); note(format!("version {}: {v}", g_version.v())); }
@@ -62,6 +65,23 @@ unsafe extern "system" fn iconProc(h: HWND, m: u32, wp: WPARAM, l: LPARAM) -> LR
             }
         }
     }
+    DefWindowProcW(h, m, wp, l)
+}
+static g_mode: G<i32> = G::new(0);
+unsafe extern "system" fn padProc(h: HWND, m: u32, wp: WPARAM, l: LPARAM) -> LRESULT {
+    let front = || about(GetForegroundWindow()).split('|').next().unwrap_or("").to_string();
+    if m == WM_MOUSEACTIVATE {
+        note(format!("mode {}: before {}", g_mode.v(), front()));
+        if g_mode.v() == 2 { SetWindowLongPtrW(h, GWL_EXSTYLE, GetWindowLongPtrW(h, GWL_EXSTYLE) & !(WS_EX_NOACTIVATE.0 as isize)); }
+        return LRESULT(if g_mode.v() > 0 { MA_ACTIVATE } else { MA_NOACTIVATE } as isize);
+    }
+    if m == WM_LBUTTONDOWN {
+        let was = front();
+        let ok = SetForegroundWindow(FindWindowW(wz!("TestApp"), PCWSTR::null()).unwrap_or_default()).as_bool();
+        note(format!("  down: {was}, app asked: {ok} {}", front()));
+        if g_mode.v() == 2 { SetWindowLongPtrW(h, GWL_EXSTYLE, GetWindowLongPtrW(h, GWL_EXSTYLE) | WS_EX_NOACTIVATE.0 as isize); }
+    }
+    if m == WM_LBUTTONUP { note(format!("  up: {}", front())); }
     DefWindowProcW(h, m, wp, l)
 }
 unsafe extern "system" fn menuProc(h: HWND, m: u32, wp: WPARAM, l: LPARAM) -> LRESULT {
@@ -117,6 +137,12 @@ fn main() {
             if has("menu") { g_menu.set(make(wz!("TrayMenu"), &v[2], menuProc, WS_EX_TOOLWINDOW)); }
             let h = make(wz!("TrayIcon"), &v[2], iconProc, WS_EX_TOOLWINDOW);
             note(format!("window {:x}, added: {}, icon {}", h.0 as usize, add(h, NIM_ADD), place(h)));
+            pump();
+        }
+        if v[1] == "pad" {
+            g_mode.set(v[2].toi()); *g_log.get() = v[4].clone();
+            let h = make(wz!("TrayPad"), &v[2], padProc, WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
+            let _ = SetWindowPos(h, Some(HWND_TOPMOST), 300, v[3].toi(), 300, 100, SWP_NOACTIVATE | SWP_SHOWWINDOW);
             pump();
         }
         if v[1] == "spy" {

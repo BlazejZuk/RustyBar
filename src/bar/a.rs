@@ -232,9 +232,8 @@ pub(super) fn layout(bar: &BarRef) {
         b.rc = b.strip;
         if side { b.rc.top += b.v.from; b.rc.bottom = b.rc.top + b.v.size.cy; }
         else { b.rc.left += b.v.from; b.rc.right = b.rc.left + b.v.size.cx; }
-        let screen = |r: RECT| rc(r.left + b.rc.left, r.top + b.rc.top, r.right + b.rc.left, r.bottom + b.rc.top);
-        if b.primary { trayArrow(b.v.items.iter().find(|i| i.kind == Kind::Tray).map_or(RECT::default(), |i| screen(i.rc))); }
-        for i in b.v.items.iter().filter(|i| i.kind == Kind::Icon) { trayOnBar(i.hwnd, i.id, b.mon, b.primary, screen(i.rc)); }
+        if b.primary { trayArrow(b.items.iter().find(|i| i.kind == Kind::Tray).map_or(RECT::default(), |i| onScreen(b, i.rc))); }
+        for i in b.items.iter().filter(|i| i.kind == Kind::Icon) { trayOnBar(i.hwnd, i.id, b.mon, b.primary, onScreen(b, i.rc)); }
         if b.hot >= 0 { // buttons can move away under a mouse that rests
             let mut p = POINT::default();
             unsafe { let _ = GetCursorPos(&mut p); }
@@ -513,9 +512,20 @@ fn moveAll(bar: &BarRef) {
         if low { let _ = unsafe { ShowWindowAsync(h, SW_SHOWMINNOACTIVE) }; }
     }
 }
+/// Windows opens something for that button, and closes it again with the next click
+pub(super) fn byWindows(b: &Bar, k: Kind) -> bool {
+    let main = b.mon == unsafe { MonitorFromPoint(pt(0, 0), MONITOR_DEFAULTTOPRIMARY) };
+    match k {
+        Kind::Start | Kind::Search | Kind::TaskView | Kind::Widgets => true,
+        Kind::Quick => b.d.panel != 2 && (b.d.panel != 0 || quickFits(b.mon)),
+        Kind::Clock => b.d.calendar != 2 && (b.d.calendar != 0 || main),
+        Kind::Bell => b.d.calendar == 1 || main,
+        _ => false,
+    }
+}
 /// it: a copy, so that the bar can change meanwhile. Nothing here lends the bar for longer than a line.
 pub(super) fn clickItem(bar: &BarRef, it: &Item) {
-    let (mon, dpi, edge, button) = { let b = bar.get(); (b.mon, b.dpi, b.d.edge, onScreen(&b, it.rc)) };
+    let (mon, dpi, edge, button, windows) = { let b = bar.get(); (b.mon, b.dpi, b.d.edge, onScreen(&b, it.rc), byWindows(&b, it.kind)) };
     let set = |f: fn(&Design) -> i32| f(&bar.get().d); // a setting of its design
     if it.kind != Kind::Tray { trayPopupClose(); }
     if it.kind != Kind::Quick && it.kind != Kind::Clock && it.kind != Kind::Bell { panelClose(); }
@@ -533,23 +543,18 @@ pub(super) fn clickItem(bar: &BarRef, it: &Item) {
                 if group == 2 && to == g_lastActive.v() && !IsIconic(to).as_bool() { if set(|d| d.click) == 0 { let _ = ShowWindowAsync(to, SW_MINIMIZE); } }
                 else { previewBlock(); activateWindow(to); }
             }
-            else if it.all.len() > 1 { passingAway(); if previewMonitor().0.is_null() { let v = hoverOf(&bar.get(), it); previewOpen(&v); } }
+            else if it.all.len() > 1 { if previewMonitor().0.is_null() { let v = hoverOf(&bar.get(), it); previewOpen(&v); } }
             else if IsWindow(Some(it.hwnd)).as_bool() {
                 if g_lastActive.v() == it.hwnd && !IsIconic(it.hwnd).as_bool() { if set(|d| d.click) == 0 { let _ = ShowWindowAsync(it.hwnd, SW_MINIMIZE); } }
                 else { activateWindow(it.hwnd); }
             }
         },
         Kind::Tray => trayPopupToggle(mon, dpi, &button, edge),
-        Kind::Quick => {
-            let panel = set(|d| d.panel);
-            if panel == 2 || (panel == 0 && !quickFits(mon)) { panelToggle(&kSoundPanel, mon, dpi, &button, edge); }
-            else { openQuick(mon); }
-        }
+        Kind::Quick => if windows { openQuick(mon); } else { panelToggle(&kSoundPanel, mon, dpi, &button, edge); },
         Kind::Bell => notesOpen(set(|d| d.calendar) == 1, mon, dpi, &button, edge),
         Kind::Clock => {
             // Windows shows its calendar on the main monitor only.
-            let calendar = set(|d| d.calendar);
-            if calendar == 2 || (calendar == 0 && mon != unsafe { MonitorFromPoint(pt(0, 0), MONITOR_DEFAULTTOPRIMARY) }) {
+            if !windows {
                 panelToggle(&kCalendarPanel, mon, dpi, &button, edge);
                 return; // nothing follows the switch
             }
@@ -557,8 +562,8 @@ pub(super) fn clickItem(bar: &BarRef, it: &Item) {
             notifySeen();
             pressWinKey(b'N' as u16);
         }
-        Kind::Desktop => if set(|d| d.desktopOne) != 0 && unsafe { GetSystemMetrics(SM_CMONITORS) } > 1 { let id = bar.get().id.clone(); passingAway(); activateForget(); clearMonitor(mon, &id); } else { showDesktop(); },
-        Kind::Music => { passingAway(); let m = mediaNow(); if !m.id.empty() { mediaPress(&m.id, it.id as i32 - 1); } }
+        Kind::Desktop => if set(|d| d.desktopOne) != 0 && unsafe { GetSystemMetrics(SM_CMONITORS) } > 1 { let id = bar.get().id.clone(); clearMonitor(mon, &id); } else { showDesktop(); },
+        Kind::Music => { let m = mediaNow(); if !m.id.empty() { mediaPress(&m.id, it.id as i32 - 1); } }
         Kind::Load => launchTaskManager(mon),
         Kind::Own1 | Kind::Own2 | Kind::Own3 => { let what = bar.get().d.txt(ownPart(ownIndex(it.kind)).open).clone(); ownOpen(&what, mon) }
         _ => {}
@@ -643,8 +648,6 @@ pub(super) fn keysSync() { // a key is taken from other programs only while it d
 
 fn popup(m: HMENU, bar: &BarRef, at: POINT) -> i32 {
     let mut at = at;
-    if startMenuMonitor().0.is_null() { passingAway(); } // before the menu, or the front would be given back to it
-    activateForget();
     unsafe {
         let prev = GetForegroundWindow();
         g_menuOpen.set(true);

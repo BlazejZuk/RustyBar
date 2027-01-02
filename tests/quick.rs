@@ -132,6 +132,14 @@ fn highContrastKeepsThePlaceAndLeavesNothingBehindTheText() {
 }
 
 #[test]
+fn aProgramHearsWhereItsIconIs() { // a menu went to the corner of the last monitor: it was told a corner where Windows wants the size
+    let r = rc(3569, 2001, 3629, 2061);
+    let two = |n: i32| (n as i16 as i32, (n >> 16) as i16 as i32);
+    assert_eq!((two(rb::tray::iconPlace(2, &r)), two(rb::tray::iconPlace(1, &r))), ((60, 60), (3569, 2001)));
+    assert_eq!(two(rb::tray::iconPlace(1, &rc(-1900, -40, -1860, 0))), (-1900, -40)); // on a monitor to the left
+}
+
+#[test]
 fn aQuestionAboutATrayIconStaysAsLongAsItsMessage() { // Explorer says no to a shorter one, and the icon was missing on the bars
     let mut sent: Vec<u8> = (0..1484u32).map(|i| i as u8).collect();
     sent[4..8].copy_from_slice(&0u32.to_ne_bytes()); // NIM_ADD

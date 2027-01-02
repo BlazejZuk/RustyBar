@@ -1,4 +1,4 @@
-// A stand-in app for tests. testapp <title> <x> <y> [delay=ms] [jump=ms] [single] [max] [cls=Name] [w=..] [h=..] [blankicon] [goneicon] [cover] [lazy=ms] [late=ms] [stays] [hold=path] [dialog] [owned] [keeps] [hides=ms] [grows] [deaf=ms] [placed] [born] [asks[=alone|=tools]] [splash] [dyes=FF0000,ms,00FF00..] [quietly]
+// A stand-in app for tests. testapp <title> <x> <y> [delay=ms] [jump=ms] [single] [max] [cls=Name] [w=..] [h=..] [blankicon] [goneicon] [cover] [lazy=ms] [late=ms] [stays] [hold=path] [dialog] [owned] [keeps] [hides=ms] [grows] [deaf=ms] [placed] [born] [asks[=alone|=tools]] [splash] [dyes=FF0000,ms,00FF00..] [quietly] [passes]
 //   deaf: listens to nobody for that long before and after it shows its window, as programs do that load a lot; placed: takes its old place and shows
 //   itself in one call; born: can be seen as soon as it is made; asks: opens a message a moment later, alone: one that belongs to no window, tools: a window of its own instead; splash: a picture first; front: in front of all others
 //   dyes: the picture of its window has that colour, and after so many milliseconds the next one; its title changes with it, unless quietly
@@ -12,6 +12,7 @@
 //   jump: moves itself back to x,y after that long, like apps that restore their old position
 //   tabs: as browsers do, a second copy hands over what it was started with and ends, after the delay. With "new" the first one opens a window for it, otherwise
 //   the window of its own that was used last shows it: it takes that title.
+//   passes: ends as soon as another window comes to the front, as Windows' own panels do
 //   single: a second copy only brings the first one's window forward
 #![windows_subsystem = "windows"]
 #![allow(non_snake_case, non_upper_case_globals, unused_must_use)]
@@ -92,6 +93,7 @@ unsafe fn dye(h: HWND) {
 }
 unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, l: LPARAM) -> LRESULT {
     if m == WM_ACTIVATE && wp.0 & 0xFFFF != 0 { usedLast.set(h); }
+    if m == WM_ACTIVATE && wp.0 & 0xFFFF == 0 && has(h, "passes") { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)); }
     static created: L<u32> = L::new(|| unsafe { RegisterWindowMessageW(&w("TaskbarCreated").h()) });
     if m == *created.get() && has(h, "tray") { addTray(h); }
     if m == WM_APP + 9 {   // report clicks in the title so the test can read them
@@ -197,6 +199,7 @@ unsafe fn wWinMain() -> i32 {
         }
     } }
     for i in 4..argc { if argv[i] == "keeps" { SetPropW(h, &w("keeps").h(), one); } }
+    for i in 4..argc { if argv[i] == "passes" { SetPropW(h, &w("passes").h(), one); } }
     for i in 4..argc { if argv[i] == "tray" { SetPropW(h, &w("tray").h(), one); addTray(h); } }
     for i in 4..argc { if argv[i] == "stays" { SetWindowsHookExW(WH_CBT, Some(stays), None, windows::Win32::System::Threading::GetCurrentThreadId()); } }
     if cls == "Windows.UI.Core.CoreWindow" { SetPropW(h, &w("start").h(), one); }

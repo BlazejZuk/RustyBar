@@ -486,10 +486,8 @@ pub fn trayMouseAt(h: HWND, id: u32, msg: u32, at: POINT) {
     static lastAt: G<u32> = G::new(0);
     if msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN {
         let twice = unsafe {
-            let (mut pid, mut front) = (0u32, 0u32);
+            let mut pid = 0u32;
             GetWindowThreadProcessId(t.hwnd, Some(&mut pid));
-            GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut front));
-            if front != pid { passingAway(); } // its own it opens and closes itself
             let _ = AllowSetForegroundWindow(pid); // so its menu closes when you click elsewhere
             let now = GetTickCount();
             let twice = lastWnd.v() == h && lastId.v() == id && lastMsg.v() == msg && now.wrapping_sub(lastAt.v()) <= GetDoubleClickTime();
@@ -650,7 +648,6 @@ pub fn trayPopupClose() {
 }
 pub fn trayPopupMonitor() -> HMONITOR { if !g_pop.v().0.is_null() { g_popMon.v() } else { HMONITOR::default() } } // where the pop-up is open, or null
 pub fn trayPopupToggle(mon: HMONITOR, dpi: u32, anchor: &RECT, edge: i32) {
-    passingAway();
     let again = !g_pop.v().0.is_null() && g_popMon.v() == mon;
     trayPopupClose();
     if again { return; }

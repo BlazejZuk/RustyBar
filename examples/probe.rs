@@ -9,12 +9,14 @@
 // probe pid CLASS       the number of the program that window belongs to
 // probe access CLASS [N]  what a screen reader gets to know about the first window of that class, or the Nth from 0: number|role|state|name|value|about|rect
 // probe press CLASS N NAME  presses the button with that name there, as a screen reader does;  probe reach ... brings the keyboard to it
+// probe where TITLE     what a program hears that asks the taskbar where the icon of that window of our test app is: left,top,right,bottom
 #![allow(non_snake_case)]
 use rb::common::*;
 use std::io::Write;
 use std::os::windows::ffi::OsStrExt;
 use windows::core::{w as wz, Interface, BOOL, BSTR};
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::{AccessibleObjectFromWindow, CUIAutomation, IAccessible, IUIAutomation, IUIAutomationSelectionItemPattern, TreeScope_Descendants, UIA_ListItemControlTypeId, UIA_SelectionItemPatternId, SELFLAG_TAKEFOCUS};
 use windows::Win32::System::Threading::{CreateRemoteThread, OpenProcess, Sleep, PROCESS_ALL_ACCESS};
@@ -192,6 +194,18 @@ fn main() {
         if *m == "play" { play(&v[2..]); }
         if *m == "hide" { for t in &v[2..] { while let Some(h) = shown(t) { let _ = ShowWindow(h, SW_HIDE); } } } // hide CLASS ...: every window of these classes
         if *m == "min" { let _ = ShowWindow(FindWindowW(wz!("TestApp"), &v[2].h()).unwrap_or_default(), SW_MINIMIZE); }
+        if *m == "where" { // as Windows asks: the size first, then the corner
+            let h = FindWindowW(wz!("TestApp"), &v[2].h()).unwrap_or_default();
+            let bar = FindWindowW(wz!("Shell_TrayWnd"), PCWSTR::null()).unwrap_or_default();
+            let ask = |what: u32| {
+                let q = [0x34753423u32, what, 32, 0, h.0 as usize as u32, 7, 0, 0, 0, 0];
+                let c = COPYDATASTRUCT { dwData: 3, cbData: 40, lpData: q.as_ptr() as *mut _ };
+                let r = SendMessageW(bar, WM_COPYDATA, None, Some(LPARAM(&c as *const _ as isize))).0 as u32;
+                (r as i16 as i32, (r >> 16) as i16 as i32)
+            };
+            let (size, at) = (ask(2), ask(1));
+            Line::new().t(&format!("{},{},{},{}\r\n", at.0, at.1, at.0 + size.0, at.1 + size.1)).print();
+        }
         if *m == "press" || *m == "reach" { ask(&v, *m == "press"); }
         if *m == "mons" { let _ = EnumDisplayMonitors(None, None, Some(mons), LPARAM(0)); }
         if *m == "put" { // put <title> <x> <y> <1 normal, 3 maximized, 6 minimized>: moves a window as Windows does when a monitor goes
