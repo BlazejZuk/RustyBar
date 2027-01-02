@@ -7,7 +7,7 @@ $t = "$env:RUNNER_TEMP\trays"; $env:RUSTYBAR_HOME = "$t\settings"; New-Item -Ite
 $script:pass = 0; $script:fail = 0
 function check($what, $got, $want) { if ("$got" -eq "$want") { "ok    $what"; $script:pass++ } else { "FAIL  ${what}: got '$got', expected '$want'"; $script:fail++ } }
 # GitHub's Windows 11 is not set up yet, and what does that comes to the front now and then
-function alone { foreach ($x in 'WWAHost', 'wsl', 'copilotapp', 'UserOOBEBroker', 'CloudExperienceHost*') { Get-Process $x -ErrorAction SilentlyContinue | Stop-Process -Force }; & $p hide CASCADIA_HOSTING_WINDOW_CLASS ConsoleWindowClass '#32770' Shell_OOBEProxy UserOOBEWindowClass }
+function alone { foreach ($x in 'WWAHost', 'OneDrive*', 'wsl', 'copilotapp', 'UserOOBEBroker', 'CloudExperienceHost*') { Get-Process $x -ErrorAction SilentlyContinue | Stop-Process -Force }; & $p hide CASCADIA_HOSTING_WINDOW_CLASS ConsoleWindowClass '#32770' Shell_OOBEProxy UserOOBEWindowClass }
 function keys { & $p play @args | Out-Null }
 function click($at, $b = 'l', $wait = 900) { if ($b -eq 'l') { & $p click ([int]$at.x) ([int]$at.y) } else { & $p click ([int]$at.x) ([int]$at.y) $b }; Start-Sleep -Milliseconds $wait }
 function front { ((& $y front) -split '\|')[0..1] -join ' ' }
@@ -21,7 +21,7 @@ function keep($on) { Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' | Fo
 $noti = 'Windows.UI.Core.CoreWindow ShellExperienceHost.exe'; $ctl = 'ControlCenterWindow ShellHost.exe'; $app = 'TestApp testapp.exe'
 $panels = @(@('notifications', 78), @('quick settings', 65), @('search', 83), @('widgets', 87), @('Start', 0))
 function open($x) { if ($x[1]) { keys '+w' $x[1] '-w' .1500 } else { keys '+w' '-w' .1500 }; front }
-Start-Process $own @('One', "$(100 * $k)", "$(100 * $k)", 'aware'); Start-Sleep 1; one
+Start-Process $own @('One', "$(100 * $k)", "$(100 * $k)", "w=$(500 * $k)", "h=$(300 * $k)", 'aware'); Start-Sleep 1; one
 if (!$Bar) {
     & $y bar; icon Four 4; icon Zero 0; Start-Sleep 2; Get-Content "$t\Four.txt", "$t\Zero.txt"
     '--- what programs ask the taskbar, and what Explorer answers'
@@ -29,8 +29,8 @@ if (!$Bar) {
     '--- a click on the empty taskbar'
     foreach ($x in $panels) { one; "$($x[0]): $(open $x)"; click @{ x = 60 * $k; y = $H - 15 * $k }; "  then $(front)" }
     '--- a window of a program there, which a click may bring to the front or not'
-    foreach ($m in 0, 1, 2) { Start-Process $y @('pad', $m, "$(600 * $k + 110 * $m)", "$t\pad$m.txt") -WindowStyle Hidden }; Start-Sleep 2
-    foreach ($m in 0, 1, 2) { foreach ($x in $panels) { one; "$($x[0]): $(open $x)" | Add-Content "$t\pad$m.txt"; click @{ x = 450; y = 600 * $k + 110 * $m + 50 }; "  then $(front)" | Add-Content "$t\pad$m.txt" }; Get-Content "$t\pad$m.txt" }
+    foreach ($m in 0..4) { Start-Process $y @('pad', $m, "$(500 * $k + 105 * $m)", "$t\pad$m.txt") -WindowStyle Hidden }; Start-Sleep 2
+    foreach ($m in 0..4) { "mode $m"; foreach ($x in $panels) { one; "$($x[0]): $(open $x)" | Add-Content "$t\pad$m.txt"; click @{ x = 450; y = 500 * $k + 105 * $m + 50 }; "  then $(front)" | Add-Content "$t\pad$m.txt" }; Get-Content "$t\pad$m.txt" }
     Get-Process testapp, trays | Stop-Process -Force; exit 0
 }
 $name = [IO.Path]::GetFileNameWithoutExtension($Bar)
@@ -42,10 +42,10 @@ function side($b) { if ($b -eq $left) { 'the left bar' } else { 'the right bar' 
 # ---- where is my icon?
 icon Four 4 menu; icon Zero 0 menu; Start-Sleep 2; keep 0; Start-Sleep 4; one
 click $arrow[$left] l 400; click $arrow[$left]; icon Late 4; Start-Sleep 2
-check 'an icon that nobody has seen yet is at the arrow of the main bar' (told Late 'added') $arrow[$left].rect
+check 'an icon that nobody has seen yet is at the arrow of the main bar' (told Late 'added') (part RustyBar.Bar $left 'Show hidden*').rect
 Get-CimInstance Win32_Process -Filter "Name='trays.exe'" | Where-Object CommandLine -like '*Late*' | ForEach-Object { Stop-Process $_.ProcessId -Force }; Start-Sleep 2
 foreach ($b in $left, $right) {
-    $edge = if ($b -eq $left) { 0 } else { $W }
+    $edge = if ($b -eq $left) { 0 } else { $W }; one; $arrow[$b] = part RustyBar.Bar $b 'Show hidden*'
     foreach ($n in 0, 1) {
         $who = ('Four', 'Zero')[$n]; one; click $arrow[$b]; $i = part RustyBar.Tray 0 "Icon of $who"; click $i r
         check "${who}: its program hears where the icon is, on $(side $b)" (told $who 'right up') $i.rect
@@ -73,7 +73,7 @@ click $clock[$left] l 1500; click @{ x = $W * 1.5; y = $H - 15 * $k } r; $m = fr
 one; keys '+w' '-w' .1500; click @{ x = $W * 1.5; y = $H - 15 * $k } l 250; click @{ x = $W * 1.5; y = $H - 15 * $k } l 1500; check 'two quick clicks do not open Start again' (front) $app
 $mine = @{ x = (part RustyBar.Bar $left 'One').x; y = (part RustyBar.Bar $left 'One').y }
 one; open $panels[0] | Out-Null; click $mine; check 'the button of the window in use brings it to the front' "$(front) $((& $p list | Where-Object { $_ -like 'TestApp|One|*' }) -split '\|' | Select-Object -Index 3)" "$app normal fg"
-Start-Process $own @('Two', "$(900 * $k)", "$(100 * $k)", 'aware'); Start-Sleep 2; one; open $panels[1] | Out-Null; click (part RustyBar.Bar $left 'Two'); check 'and that of another one as well' ((& $p list | Where-Object { $_ -like '*fg*' }) -split '\|' | Select-Object -Index 1) 'Two'
+Start-Process $own @('Two', "$(900 * $k)", "$(100 * $k)", "w=$(500 * $k)", "h=$(300 * $k)", 'aware'); Start-Sleep 2; one; open $panels[1] | Out-Null; click (part RustyBar.Bar $left 'Two'); check 'and that of another one as well' ((& $p list | Where-Object { $_ -like '*fg*' }) -split '\|' | Select-Object -Index 1) 'Two'
 one; click $arrow[$left]; keys '+w' 78 '-w' .1500; check 'opened with its keys, it sends the tray away' "$(front) $([bool](part RustyBar.Tray 0 '*'))" "$noti False"; keys '+w' 78 '-w' .700
 # ---- an icon that stays on the bars is on both
 keep 1; Start-Sleep 6; one

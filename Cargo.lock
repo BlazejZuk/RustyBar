@@ -101,7 +101,7 @@ dependencies = [
 
 [[package]]
 name = "rustybar"
-version = "0.30.1"
+version = "0.30.2"
 dependencies = [
  "embed-resource",
  "windows",

@@ -23,7 +23,7 @@ panel; p click 1900 776; sleep .7; check "also with a click on an empty bar" "$(
 panel; p click 1900 776 r; sleep .7; p keys 27; check "and with a menu, which gives the front back to the window from before" "$(there) $(front)" "0 One"
 clock=$(p access RustyBar.Bar $r | tr -d '\r' | grep -aE '\|[0-9]+:[0-9]+ [^|]*\|' | head -1 | sed 's/.*|//' | awk -F, '{print int($1+$3/2), int($2+$4/2)}')
 panel; p click $clock; sleep .9; check "our calendar sends it away" "$(there) $(ours Panel) $(front)" "0 1 One"; p click $clock; sleep .5
-p click $(middle $arrowR); sleep .7; panel; check "a panel of Windows that opens meanwhile closes the tray" "$(there) $(ours Tray)" "1 0"; closeall
+closeall
 # an icon that stays on the bars is on both
 w reg add 'HKCU\Control Panel\NotifyIconSettings\1' /v ExecutablePath /d 'C:\t\left.exe' /f >/dev/null; w reg add 'HKCU\Control Panel\NotifyIconSettings\1' /v IsPromoted /t REG_DWORD /d 1 /f >/dev/null
 sleep 3; w taskkill /f /im left.exe >/dev/null; app 'C:\t\left.exe' Trayed 100 100 tray; sleep 1

@@ -260,7 +260,19 @@ pub fn barsHover() -> Hover {
     v
 }
 
-/// After a click that brought a bar to the front (WM_MOUSEACTIVATE) the window from before gets it back
+/// What is only there until something else is used goes when a click brings the bar to the front, as on Windows' taskbar. Otherwise its style forbids that; here
+/// it loses it for the click. Not over a button of Windows', which closes what it has opened itself.
+fn takesFront(bar: &BarRef, h: HWND) {
+    unsafe {
+        let mut at = POINT::default();
+        let _ = GetCursorPos(&mut at);
+        let takes = passingInFront() && { let b = bar.get(); let n = itemAt(&b, onBar(&b, at)); n.is_none_or(|n| !byWindows(&b, b.items[n].kind)) };
+        let style = GetWindowLongPtrW(h, GWL_EXSTYLE);
+        let now = if takes { style & !(WS_EX_NOACTIVATE.0 as isize) } else { style | WS_EX_NOACTIVATE.0 as isize };
+        if now != style { SetWindowLongPtrW(h, GWL_EXSTYLE, now); }
+    }
+}
+/// After a click that brought a bar to the front the window from before gets it back
 fn frontBack() { unsafe { if barOf(GetForegroundWindow()).is_some() && !barsHaveKeys() { let _ = SetForegroundWindow(windowBefore()); } } }
 fn cancelDrag(bar: &BarRef) {
     { let b = &mut *bar.get(); b.carriedOver = -1; b.down = -1; b.dragging = false; repaint(b); }
@@ -452,12 +464,8 @@ unsafe extern "system" fn barProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
     }
     let isAppButton = |k: Kind| k == Kind::Window || k == Kind::Pin;
     match msg {
-        WM_MOUSEACTIVATE => { // what is only there until something else is used goes, unless the button under the mouse is for Windows, which closes it then
-            let mut at = POINT::default();
-            let _ = GetCursorPos(&mut at);
-            let takes = passingInFront() && { let b = bar.get(); let n = itemAt(&b, onBar(&b, at)); n.is_none_or(|n| !byWindows(&b, b.items[n].kind)) };
-            return LRESULT(if takes { MA_ACTIVATE } else { MA_NOACTIVATE } as isize);
-        }
+        WM_NCHITTEST => takesFront(&bar, h), // it comes before every click
+        WM_MOUSEACTIVATE => return LRESULT(if GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & WS_EX_NOACTIVATE.0 == 0 { MA_ACTIVATE } else { MA_NOACTIVATE } as isize),
         WM_ACTIVATE => { let r = DefWindowProcW(h, msg, wp, lp); keysActive(h, wp.0 & 0xFFFF != WA_INACTIVE as usize, HWND(lp.0 as *mut c_void)); return r; }
         WM_KEYDOWN => if keysDown(&bar, VIRTUAL_KEY(wp.0 as u16)) { return DONE; },
         WM_CONTEXTMENU => { if lp.0 as i32 == -1 { keysMenu(&bar); } return DONE; }

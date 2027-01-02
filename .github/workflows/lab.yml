@@ -87,6 +87,7 @@ jobs:
       - name: Icons beside the clock
         shell: powershell
         run: |
+          foreach ($x in 'wsl', 'copilotapp') { New-Item "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\$x.exe" -Force | New-ItemProperty -Name Debugger -Value systray.exe | Out-Null }
           ./test/windows/trays.ps1 -Tools ./lab/examples ${{ matrix.screens }}
           ./test/windows/trays.ps1 -Bar ./lab/RustyBar.exe -Tools ./lab/examples ${{ matrix.screens }}
   try:

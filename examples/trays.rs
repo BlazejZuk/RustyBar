@@ -5,7 +5,7 @@
 // trays panels          Windows' own panels: class|program|rect|can be seen or not, and whether one is in front
 // trays front           what is in front
 // trays pad MODE Y LOG  a window for clicks that stays in the back, as our bars are, at 300,Y. Written down with every click: what is in front before and after it, and once the
-//                       test app was asked to the front. MODE: 0 like that, 1 it says that a click may bring it to the front, 2 and loses the style that forbids that
+//                       test app was asked to the front. MODE: 0 like that, 1 it says that a click may bring it to the front, 2 and has no style that forbids it, 3 and loses that style just before, 4 it presses Escape
 // trays bar             where programs find the taskbar when they ask Windows, and when they look for its window
 #![allow(non_snake_case, non_upper_case_globals)]
 use rb::common::*;
@@ -15,6 +15,7 @@ use windows::core::w as wz;
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, DPI_AWARENESS_CONTEXT_SYSTEM_AWARE};
+use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_KEYBOARD, KEYEVENTF_KEYUP, VK_ESCAPE};
 use windows::Win32::UI::Shell::*;
 
 static g_log: L<WString> = L::new(WString::new);
@@ -68,18 +69,19 @@ unsafe extern "system" fn iconProc(h: HWND, m: u32, wp: WPARAM, l: LPARAM) -> LR
     DefWindowProcW(h, m, wp, l)
 }
 static g_mode: G<i32> = G::new(0);
+unsafe fn forbid(h: HWND, on: bool) { unsafe { let x = GetWindowLongPtrW(h, GWL_EXSTYLE); let n = WS_EX_NOACTIVATE.0 as isize; if (x & n != 0) != on { SetWindowLongPtrW(h, GWL_EXSTYLE, if on { x | n } else { x & !n }); } } }
+unsafe fn escape() { unsafe { for up in [false, true] { let mut i = INPUT { r#type: INPUT_KEYBOARD, ..Default::default() }; i.Anonymous.ki.wVk = VK_ESCAPE; if up { i.Anonymous.ki.dwFlags = KEYEVENTF_KEYUP; } SendInput(&[i], size_of::<INPUT>() as i32); } } }
 unsafe extern "system" fn padProc(h: HWND, m: u32, wp: WPARAM, l: LPARAM) -> LRESULT {
     let front = || about(GetForegroundWindow()).split('|').next().unwrap_or("").to_string();
-    if m == WM_MOUSEACTIVATE {
-        note(format!("mode {}: before {}", g_mode.v(), front()));
-        if g_mode.v() == 2 { SetWindowLongPtrW(h, GWL_EXSTYLE, GetWindowLongPtrW(h, GWL_EXSTYLE) & !(WS_EX_NOACTIVATE.0 as isize)); }
-        return LRESULT(if g_mode.v() > 0 { MA_ACTIVATE } else { MA_NOACTIVATE } as isize);
-    }
+    let mode = g_mode.v();
+    if m == WM_NCHITTEST && mode == 3 { forbid(h, false); }
+    if m == WM_MOUSEACTIVATE { note(format!("  asked: {}", front())); return LRESULT(if [1, 2, 3].contains(&mode) { MA_ACTIVATE } else { MA_NOACTIVATE } as isize); }
     if m == WM_LBUTTONDOWN {
         let was = front();
-        let ok = SetForegroundWindow(FindWindowW(wz!("TestApp"), PCWSTR::null()).unwrap_or_default()).as_bool();
+        if mode == 4 { escape(); }
+        let ok = mode != 4 && SetForegroundWindow(FindWindowW(wz!("TestApp"), PCWSTR::null()).unwrap_or_default()).as_bool();
         note(format!("  down: {was}, app asked: {ok} {}", front()));
-        if g_mode.v() == 2 { SetWindowLongPtrW(h, GWL_EXSTYLE, GetWindowLongPtrW(h, GWL_EXSTYLE) | WS_EX_NOACTIVATE.0 as isize); }
+        if mode == 3 { forbid(h, true); }
     }
     if m == WM_LBUTTONUP { note(format!("  up: {}", front())); }
     DefWindowProcW(h, m, wp, l)
@@ -141,7 +143,7 @@ fn main() {
         }
         if v[1] == "pad" {
             g_mode.set(v[2].toi()); *g_log.get() = v[4].clone();
-            let h = make(wz!("TrayPad"), &v[2], padProc, WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
+            let h = make(wz!("TrayPad"), &v[2], padProc, WS_EX_TOPMOST | WS_EX_TOOLWINDOW | if g_mode.v() == 2 { WINDOW_EX_STYLE(0) } else { WS_EX_NOACTIVATE });
             let _ = SetWindowPos(h, Some(HWND_TOPMOST), 300, v[3].toi(), 300, 100, SWP_NOACTIVATE | SWP_SHOWWINDOW);
             pump();
         }
