@@ -4,6 +4,7 @@
 // trays spy LOG MS      stands in for the taskbar for that long, writes down what programs ask it and what Explorer answers
 // trays panels          Windows' own panels: class|program|rect|can be seen or not, and whether one is in front
 // trays front           what is in front
+// trays bar             where programs find the taskbar when they ask Windows, and when they look for its window
 #![allow(non_snake_case, non_upper_case_globals)]
 use rb::common::*;
 use std::io::Write;
@@ -104,6 +105,12 @@ fn main() {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(if has("system") { DPI_AWARENESS_CONTEXT_SYSTEM_AWARE } else { DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 });
         if v[1] == "panels" { let _ = EnumWindows(Some(panel), LPARAM(0)); }
+        if v[1] == "bar" {
+            let (mut d, mut r) = (APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, ..Default::default() }, RECT::default());
+            SHAppBarMessage(ABM_GETTASKBARPOS, &mut d);
+            let _ = GetWindowRect(FindWindowW(wz!("Shell_TrayWnd"), PCWSTR::null()).unwrap_or_default(), &mut r);
+            println!("asked: {} at edge {}, its window: {}", said(&d.rc), d.uEdge, said(&r));
+        }
         if v[1] == "front" { println!("{}", about(GetForegroundWindow())); }
         if v[1] == "icon" {
             g_version.set(v[3].toi() as u32); *g_log.get() = v[4].clone();

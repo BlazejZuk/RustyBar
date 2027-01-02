@@ -232,15 +232,9 @@ pub(super) fn layout(bar: &BarRef) {
         b.rc = b.strip;
         if side { b.rc.top += b.v.from; b.rc.bottom = b.rc.top + b.v.size.cy; }
         else { b.rc.left += b.v.from; b.rc.right = b.rc.left + b.v.size.cx; }
-        if b.primary {
-            for i in b.v.items.iter() {
-                if i.kind == Kind::Icon {
-                    let mut screen = i.rc;
-                    offset(&mut screen, b.rc.left, b.rc.top);
-                    trayPlaced(i.hwnd, i.id, screen);
-                }
-            }
-        }
+        let screen = |r: RECT| rc(r.left + b.rc.left, r.top + b.rc.top, r.right + b.rc.left, r.bottom + b.rc.top);
+        if b.primary { trayArrow(b.v.items.iter().find(|i| i.kind == Kind::Tray).map_or(RECT::default(), |i| screen(i.rc))); }
+        for i in b.v.items.iter().filter(|i| i.kind == Kind::Icon) { trayOnBar(i.hwnd, i.id, b.mon, b.primary, screen(i.rc)); }
         if b.hot >= 0 { // buttons can move away under a mouse that rests
             let mut p = POINT::default();
             unsafe { let _ = GetCursorPos(&mut p); }
@@ -539,7 +533,7 @@ pub(super) fn clickItem(bar: &BarRef, it: &Item) {
                 if group == 2 && to == g_lastActive.v() && !IsIconic(to).as_bool() { if set(|d| d.click) == 0 { let _ = ShowWindowAsync(to, SW_MINIMIZE); } }
                 else { previewBlock(); activateWindow(to); }
             }
-            else if it.all.len() > 1 { if previewMonitor().0.is_null() { let v = hoverOf(&bar.get(), it); previewOpen(&v); } }
+            else if it.all.len() > 1 { passingAway(); if previewMonitor().0.is_null() { let v = hoverOf(&bar.get(), it); previewOpen(&v); } }
             else if IsWindow(Some(it.hwnd)).as_bool() {
                 if g_lastActive.v() == it.hwnd && !IsIconic(it.hwnd).as_bool() { if set(|d| d.click) == 0 { let _ = ShowWindowAsync(it.hwnd, SW_MINIMIZE); } }
                 else { activateWindow(it.hwnd); }
@@ -563,8 +557,8 @@ pub(super) fn clickItem(bar: &BarRef, it: &Item) {
             notifySeen();
             pressWinKey(b'N' as u16);
         }
-        Kind::Desktop => if set(|d| d.desktopOne) != 0 && unsafe { GetSystemMetrics(SM_CMONITORS) } > 1 { let id = bar.get().id.clone(); clearMonitor(mon, &id); } else { showDesktop(); },
-        Kind::Music => { let m = mediaNow(); if !m.id.empty() { mediaPress(&m.id, it.id as i32 - 1); } }
+        Kind::Desktop => if set(|d| d.desktopOne) != 0 && unsafe { GetSystemMetrics(SM_CMONITORS) } > 1 { let id = bar.get().id.clone(); passingAway(); activateForget(); clearMonitor(mon, &id); } else { showDesktop(); },
+        Kind::Music => { passingAway(); let m = mediaNow(); if !m.id.empty() { mediaPress(&m.id, it.id as i32 - 1); } }
         Kind::Load => launchTaskManager(mon),
         Kind::Own1 | Kind::Own2 | Kind::Own3 => { let what = bar.get().d.txt(ownPart(ownIndex(it.kind)).open).clone(); ownOpen(&what, mon) }
         _ => {}
@@ -649,6 +643,8 @@ pub(super) fn keysSync() { // a key is taken from other programs only while it d
 
 fn popup(m: HMENU, bar: &BarRef, at: POINT) -> i32 {
     let mut at = at;
+    if startMenuMonitor().0.is_null() { passingAway(); } // before the menu, or the front would be given back to it
+    activateForget();
     unsafe {
         let prev = GetForegroundWindow();
         g_menuOpen.set(true);

@@ -86,7 +86,9 @@ jobs:
         run: ./test/windows/second.ps1 ${{ matrix.screens }}
       - name: Icons beside the clock
         shell: powershell
-        run: ./test/windows/trays.ps1 -Bar ./lab/RustyBar.exe -Tools ./lab/examples ${{ matrix.screens }}
+        run: |
+          ./test/windows/trays.ps1 -Tools ./lab/examples ${{ matrix.screens }}
+          ./test/windows/trays.ps1 -Bar ./lab/RustyBar.exe -Tools ./lab/examples ${{ matrix.screens }}
   try:
     needs: build
     if: inputs.only == '' || inputs.only == 'windows'

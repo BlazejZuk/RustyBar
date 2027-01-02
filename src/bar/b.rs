@@ -242,8 +242,9 @@ pub fn barsTipTick() {
 
 // Mouse on a tray icon belongs to the program that owns the icon.
 fn iconMouse(bar: &BarRef, p: POINT, msg: u32) -> bool {
-    let icon = { let b = bar.get(); itemAt(&b, p).filter(|&n| !b.dragging && b.items[n].kind == Kind::Icon).map(|n| (b.items[n].hwnd, b.items[n].id)) };
-    let Some((h, id)) = icon else { return false };
+    let icon = { let b = bar.get(); itemAt(&b, p).filter(|&n| !b.dragging && b.items[n].kind == Kind::Icon).map(|n| (b.items[n].hwnd, b.items[n].id, b.mon, buttonOnScreen(&b, n))) };
+    let Some((h, id, mon, screen)) = icon else { return false };
+    trayMet(h, id, mon, screen);
     trayMouse(h, id, msg);
     true
 }
@@ -516,6 +517,7 @@ unsafe extern "system" fn barProc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             if !several { previewBlock(); } // several windows: the preview is the answer
             if iconMouse(&bar, p, msg) { return DONE; }
             if down < 0 { // empty space
+                passingAway();
                 static s_last: G<u32> = G::new(0);
                 static s_where: G<POINT> = G::new(pt(0, 0));
                 let now = GetMessageTime() as u32;

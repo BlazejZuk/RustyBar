@@ -129,6 +129,7 @@ pub fn panelNotes() { // our list of notifications in place of what is open, if 
 }
 pub fn panelMonitor() -> HMONITOR { if wnd().is_some() { g_mon.v() } else { HMONITOR::default() } } // where it is open, or null
 pub fn panelToggle(kind: &'static PanelKind, mon: HMONITOR, dpi: u32, anchor: &RECT, edge: i32) {
+    passingAway();
     let anchor = *anchor;
     let again = wnd().is_some() && g_mon.v() == mon && g_kind.v().is_some_and(|k| std::ptr::eq(k, kind));
     panelClose();

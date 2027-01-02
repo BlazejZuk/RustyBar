@@ -50,8 +50,7 @@ fn leave() {
     let to = g_before.v();
     unsafe {
         let fits = !to.0.is_null() && IsWindow(Some(to)).as_bool() && IsWindowVisible(to).as_bool() && !IsIconic(to).as_bool();
-        let last = g_windows.all().into_iter().filter(|w| !IsIconic(w.hwnd).as_bool()).max_by_key(|w| w.used).map(|w| w.hwnd); // it has closed: the one used last
-        let to = if fits { to } else { last.unwrap_or_else(|| GetShellWindow()) };
+        let to = if fits { to } else { windowBefore() }; // it has closed: the one used last
         if !to.0.is_null() { let _ = SetForegroundWindow(to); }
     }
     if barsHaveKeys() { keysEnd(); }

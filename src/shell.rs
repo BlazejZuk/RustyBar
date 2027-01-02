@@ -534,6 +534,45 @@ pub fn onWinKey() {
     openStart(mon);
 }
 
+// ---- what closes as soon as something else is used ------------------------------
+// Windows' notifications, quick settings, widgets and search, and the small windows that programs open beside the clock, close when another window comes to the
+// front. Windows' own taskbar comes there with every click, our bars never do. So whatever is used on a bar and brings no window to the front sends them away.
+fn isWindowsPanel(h: HWND) -> bool { ["Windows.UI.Core.CoreWindow", "ControlCenterWindow", "WindowsDashboard"].iter().any(|c| className(h) == *c) }
+/// In front, but no window of an app, nor a question of one
+fn isPassing(h: HWND) -> bool {
+    unsafe {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        if h.0.is_null() || pid == GetCurrentProcessId() || h == GetShellWindow() || findWin(h).is_some() || findWin(GetAncestor(h, GA_ROOTOWNER)).is_some() { return false; }
+    }
+    if isWindowsPanel(h) { return true; }
+    let c = className(h);
+    !["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"].iter().any(|o| c == *o) && !isAppWindow(h, false) && !isAppWindow(h, true) && !covers(h)
+}
+/// The window used last of those that can be seen, or the desktop
+pub fn windowBefore() -> HWND {
+    let order = inOrder();
+    let at = |h: HWND| std::cmp::Reverse(order.iter().position(|&o| o == h));
+    g_windows.all().iter().filter(|w| !unsafe { IsIconic(w.hwnd) }.as_bool()).max_by_key(|w| (w.used, at(w.hwnd))).map_or_else(|| unsafe { GetShellWindow() }, |w| w.hwnd)
+}
+/// The window from before is in front again, as if what is there had been closed with Escape
+pub fn passingAway() {
+    static s_start: G<u64> = G::new(0);
+    let h = unsafe { GetForegroundWindow() };
+    if !isPassing(h) { return; }
+    if isStartHost(h) { // no window may come in front of it, and the one from before does so by itself. It says for a moment longer that it is there
+        let now = unsafe { GetTickCount64() };
+        if now > s_start.v() { s_start.set(now + 1000); closeStart(); }
+        return;
+    }
+    logf!("{} of {} goes: a bar is used", className(h), baseName(&appOf(h).target));
+    let to = windowBefore();
+    activateWindow(to);
+    if isInFront(to) { activateForget(); } // what is opened now may come in front of it
+}
+/// One of Windows' panels has come to the front, by a key for example: ours go
+pub fn passingCame(h: HWND) { if isWindowsPanel(h) && unsafe { GetForegroundWindow() } == h { trayPopupClose(); panelClose(); } }
+
 // ---- quick settings ------------------------------------------------------------
 // Windows opens them on the main monitor when they are not opened from its own taskbar, so
 // they are carried over. Only between monitors with the same scaling: otherwise the panel cuts
