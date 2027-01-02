@@ -7,11 +7,12 @@ front() { p list | tr -d '\r' | grep -a ' fg' | cut -d'|' -f2; }
 ours() { p list | grep -ac "RustyBar.$1"; }
 there() { p list | grep -ac '|Panel|'; }
 panel() { app 'C:\t\jumpy.exe' Panel 700 100 w=300 h=300 cls=Windows.UI.Core.CoreWindow passes; }   # stands in for Windows' notifications
-place() { p access RustyBar.$1 $2 | tr -d '\r' | grep -a "|$3|" | head -1 | sed 's/.*|//' | awk -F, '{print $1","$2","$1+$3","$2+$4}'; }   # of a button, as left,top,right,bottom
+nth() { [ $1 = Bar ] && p access RustyBar.Bar 0 | grep -aq right && echo $((1-$2)) || echo $2; }   # of the left bar (0) or the right one (1): their order changes when one comes to the front
+place() { p access RustyBar.$1 $(nth $1 $2) | tr -d '\r' | grep -a "|$3|" | head -1 | sed 's/.*|//' | awk -F, '{print $1","$2","$1+$3","$2+$4}'; }   # of a button, as left,top,right,bottom
 middle() { echo "$1" | awk -F, '{print int(($1+$3)/2), int(($2+$4)/2)}'; }
 quit; rm -f "$CFG"/{design,log}.txt; { echo labels=0; echo seen=1; for n in 0 1; do monitor $n; done; } > "$CFG/settings.txt"
 closeall; (w RustyBar.exe --quiet >/dev/null &); sleep 3
-l=0; r=1; p access RustyBar.Bar 0 | grep -aq right && { l=1; r=0; }; arrowL=$(place Bar $l 'Show hidden tray icons'); arrowR=$(place Bar $r 'Show hidden tray icons')
+l=0; r=1; arrowL=$(place Bar $l 'Show hidden tray icons'); arrowR=$(place Bar $r 'Show hidden tray icons')
 app 'C:\t\left.exe' Trayed 100 100 tray; app 'C:\t\solo.exe' One 200 200
 # where a program hears that its icon is
 check "an icon that nobody has seen yet is at the arrow of the main bar" "$(p where Trayed | tr -d '\r')" "$arrowL"
@@ -21,7 +22,7 @@ check "a window with a button keeps the front when the tray is used" "$(front)" 
 for b in L R; do a=arrow$b; panel; was=$(front); p click $(middle ${!a}); sleep .9; check "a panel of Windows goes when the tray opens ($b)" "$was $(there) $(ours Tray) $(front)" "Panel 0 1 One"; p click $(middle ${!a}); sleep .5; done
 panel; p click 1900 776; sleep .7; check "also with a click on an empty bar" "$(there) $(front)" "0 One"
 panel; p click 1900 776 r; sleep .7; p keys 27; check "and with a menu, which gives the front back to the window from before" "$(there) $(front)" "0 One"
-clock=$(p access RustyBar.Bar $r | tr -d '\r' | grep -aE '\|[0-9]+:[0-9]+ [^|]*\|' | head -1 | sed 's/.*|//' | awk -F, '{print int($1+$3/2), int($2+$4/2)}')
+clock=$(p access RustyBar.Bar $(nth Bar $r) | tr -d '\r' | grep -aE '\|[0-9]+:[0-9]+ [^|]*\|' | head -1 | sed 's/.*|//' | awk -F, '{print int($1+$3/2), int($2+$4/2)}')
 panel; p click $clock; sleep .9; check "our calendar sends it away" "$(there) $(ours Panel) $(front)" "0 1 One"; p click $clock; sleep .5
 closeall
 # an icon that stays on the bars is on both

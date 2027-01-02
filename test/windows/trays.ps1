@@ -14,7 +14,8 @@ function front { ((& $y front) -split '\|')[0..1] -join ' ' }
 function one { alone; click @{ x = 300 * $k; y = 250 * $k } l 300; if ((front) -ne $app) { Start-Sleep 1; alone; click @{ x = 300 * $k; y = 250 * $k } l 500; if ((front) -ne $app) { "      in front is $(front)" } } } # the window in use
 function icon($title, $version, $more = @()) { Start-Process $y (@('icon', $title, $version, "$t\$title.txt") + $more) -WindowStyle Hidden }
 function told($title, $what) { $l = Get-Content "$t\$title.txt" | Where-Object { $_ -match $what } | Select-Object -Last 1; if ($l -match 'icon (-?\d+,-?\d+,-?\d+,-?\d+)') { $Matches[1] } else { $l } }
-function part($class, $nth, $like, $skip = 0) { # a button there, as left,top,right,bottom and its middle
+function part($class, $nth, $like, $skip = 0) { # a button there, of the left bar (0), the right one (1) or another window, as left,top,right,bottom and its middle
+    if ($class -eq 'RustyBar.Bar' -and (& $p access $class 0)[0] -like '*right*') { $nth = 1 - $nth } # their order changes when one comes to the front
     foreach ($l in (& $p access $class $nth)) { $f = $l -split '\|'; if ($f.Count -ge 7 -and $f[3] -like $like -and $skip-- -le 0) { $r = [int[]]($f[6].Trim() -split ','); return [pscustomobject]@{ x = $r[0] + [int]($r[2] / 2); y = $r[1] + [int]($r[3] / 2); rect = "$($r[0]),$($r[1]),$($r[0] + $r[2]),$($r[1] + $r[3])" } } }
 }
 function keep($on) { Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' | ForEach-Object { if ((Get-ItemProperty $_.PSPath).ExecutablePath -like '*trays.exe') { Set-ItemProperty $_.PSPath IsPromoted $on -Type DWord } } }
@@ -36,7 +37,7 @@ if (!$Bar) {
 $name = [IO.Path]::GetFileNameWithoutExtension($Bar)
 'seen=1' | Set-Content "$env:RUSTYBAR_HOME\settings.txt"; 'rustybar design 1', 'labels=0' | Set-Content "$env:RUSTYBAR_HOME\design.txt"
 Start-Process (Resolve-Path $Bar) '--quiet'; Start-Sleep 5; & $y bar
-$left, $right = 0, 1; if ((& $p access RustyBar.Bar 0)[0] -like '*right*') { $left, $right = 1, 0 }
+$left, $right = 0, 1
 $arrow = @{}; foreach ($b in $left, $right) { $arrow[$b] = part RustyBar.Bar $b 'Show hidden*' }
 function side($b) { if ($b -eq $left) { 'the left bar' } else { 'the right bar' } }
 # ---- where is my icon?

@@ -109,9 +109,10 @@ Windows is the only target. Linux is just where Claude compiles and tests it.
 - A program that asks where its tray icon is (`Shell_NotifyIconGetRect`) gets two answers from the window that stands in for the taskbar (`iconPlace` in `src/tray.rs`): the size, then the
   corner counted from the corner of that window, so it stays at 0,0. An icon on both bars is where the mouse met it last (`trayMet`), one that was never drawn at the arrow of the main bar.
 - Windows' own panels (notifications, quick settings, search, Start) and the small windows of tray programs close when another window comes to the front, and while one of Windows' is open no
-  program may put a window there, whatever it tries. So a click brings the bar itself to the front then (WM_MOUSEACTIVATE in `src/bar/b.rs`, `passingInFront` in `shell.rs`), and `frontBack` gives it
-  to the window from before. Not for buttons whose thing Windows opens and closes by itself (`byWindows`). `test/tray.sh` tries both with stand-ins, `test/windows/trays.ps1` with the real ones
-  (Actions > Lab, "trays"; without `-Bar` it prints what Windows' own taskbar does and answers).
+  program may put a window there. Only a click can, and only if its window has no WS_EX_NOACTIVATE before the click (the answer to WM_MOUSEACTIVATE comes too late). So the bars lose that style while
+  such a window is in front (`takesFront` in `src/bar/b.rs`, `passingInFront` in `src/shell.rs`), and `frontBack` gives the front to the window from before. Not over buttons whose thing Windows
+  closes by itself (`byWindows`). During the click nothing is in front for a moment. `test/tray.sh` tries both with stand-ins, `test/windows/trays.ps1` with the real ones (Actions > Lab, "trays";
+  without `-Bar` it prints what Windows' own taskbar does and answers, and what a click does to windows of five kinds).
 - `src/panel.rs` is the window for our own panels (sound, calendar, notifications in `notes.rs`); a new panel is one `PanelKind`. They exist because Windows
   opens its own on the main monitor and cuts them off on a monitor with other scaling (19 ways to move them failed).
 - `src/oldname.rs` takes over from MultiBar: closes it, copies its folder once, reads its files (`.multibar`, "multi-bar design 1").
